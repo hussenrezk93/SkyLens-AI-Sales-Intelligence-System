@@ -1,17 +1,49 @@
 {
-  "name": "ai-sales-intelligence",
+  "name": "skylens-ai-sales-intelligence",
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.12.0" },
-  "scripts": {
-    "dev": "concurrently --kill-others --names API,React \"npm:dev:server\" \"npm:dev:client\"",
-    "dev:server": "node --watch server/index.js",
-    "dev:client": "vite",
-    "build": "vite build",
-    "start": "node server/index.js",
-    "test": "node --test server/app.test.js"
+  "engines": {
+    "node": ">=22.12.0"
   },
-  "dependencies": { "express": "^5.1.0", "react": "^19.2.8", "react-dom": "^19.2.8" },
-  "devDependencies": { "@tailwindcss/vite": "^4.0.0", "@vitejs/plugin-react": "^5.2.0", "concurrently": "^9.0.1", "tailwindcss": "^4.0.0", "vite": "^7.3.6" }
+  "scripts": {
+    "dev": "concurrently --kill-others --names API,WEB --prefix-colors cyan,magenta \"npm:dev:server\" \"npm:dev:client\"",
+    "dev:server": "node --watch --env-file-if-exists=.env --import tsx server/src/index.ts",
+    "dev:client": "vite",
+    "build": "npm run build:server && npm run build:client",
+    "build:server": "tsc -p tsconfig.json",
+    "build:client": "vite build",
+    "start": "node --env-file-if-exists=.env server/dist/index.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "cross-env NODE_ENV=test node --env-file-if-exists=.env.test --import tsx --test \"server/src/**/*.test.ts\"",
+    "test:watch": "cross-env NODE_ENV=test node --env-file-if-exists=.env.test --import tsx --test --watch \"server/src/**/*.test.ts\""
+  },
+  "dependencies": {
+    "cors": "^2.8.6",
+    "express": "^5.1.0",
+    "helmet": "^8.3.0",
+    "pino": "^10.3.1",
+    "pino-http": "^11.0.0",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8",
+    "zod": "^4.5.4"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.0.0",
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.5.0",
+    "@vitejs/plugin-react": "^5.2.0",
+    "concurrently": "^9.0.1",
+    "cross-env": "^10.1.0",
+    "pino-pretty": "^13.1.3",
+    "tailwindcss": "^4.0.0",
+    "tsx": "^4.23.13",
+    "typescript": "^7.0.2",
+    "vite": "^7.3.6"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true
+  },
+  "description": "SkyLens AI Sales Intelligence — multi-tenant B2B lead generation, verification, scoring and adaptive learning platform."
 }

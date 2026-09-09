@@ -1,0 +1,59 @@
+import { createApp } from './app.js';
+import { env } from './config/env.js';
+import { logger } from './core/logger.js';
+
+/**
+ * Process entry point: boots the HTTP server and shuts it down cleanly so that
+ * in-flight requests finish before the process exits.
+ */
+
+const app = createApp();
+const server = app.listen(env.PORT, env.HOST, () => {
+  logger.info(
+    { host: env.HOST, port: env.PORT, apiPrefix: env.API_PREFIX },
+    `SkyLens AI Sales API listening on http://${env.HOST}:${env.PORT}${env.API_PREFIX}`,
+  );
+});
+
+server.on('error', error => {
+  logger.fatal({ err: error }, 'HTTP server failed to start');
+  process.exit(1);
+});
+
+const SHUTDOWN_TIMEOUT_MS = 10_000;
+let shuttingDown = false;
+
+function shutdown(signal: string): void {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  logger.info({ signal }, 'Shutting down');
+
+  const force = setTimeout(() => {
+    logger.error('Graceful shutdown timed out; forcing exit');
+    process.exit(1);
+  }, SHUTDOWN_TIMEOUT_MS);
+  force.unref();
+
+  server.close(error => {
+    if (error) {
+      logger.error({ err: error }, 'Error while closing HTTP server');
+      process.exit(1);
+    }
+    logger.info('Shutdown complete');
+    process.exit(0);
+  });
+}
+
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.on(signal, () => shutdown(signal));
+}
+
+process.on('unhandledRejection', reason => {
+  logger.fatal({ err: reason }, 'Unhandled promise rejection');
+  shutdown('unhandledRejection');
+});
+
+process.on('uncaughtException', error => {
+  logger.fatal({ err: error }, 'Uncaught exception');
+  shutdown('uncaughtException');
+});

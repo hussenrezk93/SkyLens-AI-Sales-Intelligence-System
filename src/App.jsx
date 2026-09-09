@@ -8,12 +8,12 @@ function App() {
 
     useEffect(() => {
         const controller = new AbortController();
-        fetch('/api/status', { signal: controller.signal, headers: { Accept: 'application/json' } })
+        fetch('/api/v1/health', { signal: controller.signal, headers: { Accept: 'application/json' } })
             .then(response => {
                 if (!response.ok) throw new Error('The backend could not be reached.');
                 return response.json();
             })
-            .then(setStatus)
+            .then(payload => setStatus(payload.data))
             .catch(error => { if (error.name !== 'AbortError') setError(error.message); });
         return () => controller.abort();
     }, []);
@@ -27,7 +27,7 @@ function App() {
                 <div className="mt-10 grid gap-4 sm:grid-cols-3">
                     {[
                         ['Frontend', 'React is running'],
-                        ['Backend', error || (status ? status.framework : 'Connecting…')],
+                        ['Backend', error || (status ? `API ${status.status}` : 'Connecting…')],
                         ['Runtime', error ? 'Unavailable' : status ? status.runtime : 'Checking…'],
                     ].map(([label, value]) => (
                         <div key={label} className="rounded-2xl border border-slate-800 bg-slate-900 p-6">
