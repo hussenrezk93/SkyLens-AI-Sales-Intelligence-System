@@ -5,94 +5,107 @@ verification, explainable scoring, a sales copilot, adaptive feedback and a gove
 learning loop.
 
 Built to the `SkyLens_AI_Sales_BRD_AR_v1.0` business requirements and the
-`SkyLens_AI_Sales_ERD` data model.
+`SkyLens_AI_Sales_ERD` data model. Section references in the code and in this file
+(FR-CB-05, BR-02, AC-18, …) point at those documents.
+
+**Contents** — [Getting started](#getting-started) · [Scripts](#scripts) ·
+[API conventions](#api-conventions) · [Endpoints](#endpoints) ·
+[Permissions](#permissions) · [Architecture](#architecture) · [Security](#security) ·
+[Build progress](#build-progress)
+
+---
 
 ## Stack
 
 | Layer | Choice |
 |---|---|
 | Runtime | Node.js ≥ 22.12 (developed on 26.x) |
-| Language | TypeScript (strict) |
+| Language | TypeScript, strict |
 | HTTP | Express 5 |
 | Database | PostgreSQL 18 |
-| ORM | Prisma |
-| Validation | Zod |
+| ORM | Prisma 7 with the `pg` driver adapter |
+| Validation | Zod 4 |
 | Logging | Pino |
-| Frontend | React 19 + Vite + Tailwind (built separately) |
+| AI | Pluggable — mock, Anthropic or OpenAI |
+| Frontend | React 19 + Vite + Tailwind (owned separately) |
+
+---
 
 ## Getting started
 
+### 1. Install
+
 ```powershell
 npm.cmd install
-Copy-Item .env.example .env    # then fill in DATABASE_URL and JWT_SECRET
+```
+
+### 2. Create the database
+
+The API connects as a dedicated, non-superuser role rather than as `postgres`, so a
+leaked application credential cannot administer the cluster.
+
+```powershell
+$bin = "$env:ProgramFiles\PostgreSQL\18\bin"
+
+& "$bin\psql.exe" -U postgres -c "CREATE ROLE skylens LOGIN PASSWORD 'choose-a-strong-one'"
+& "$bin\psql.exe" -U postgres -c "CREATE DATABASE skylens_sales OWNER skylens ENCODING 'UTF8'"
+```
+
+### 3. Configure
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Two values must be filled in before the API will start doing useful work:
+
+| Variable | How to get it |
+|---|---|
+| `DATABASE_URL` | `postgresql://skylens:PASSWORD@127.0.0.1:5432/skylens_sales?schema=public` |
+| `JWT_SECRET` | `node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"` |
+
+`AI_PROVIDER` defaults to `mock`, so no AI key is needed to run the project — see
+[AI provider](#ai-provider).
+
+### 4. Migrate and seed
+
+```powershell
+npm.cmd run db:deploy
+npm.cmd run db:seed
+```
+
+Seeded sign-ins for the demo tenant:
+
+| Email | Password | Role |
+|---|---|---|
+| `admin@skylens.local` | `Admin!2345` | Admin |
+| `sales@skylens.local` | `Sales!2345` | Sales |
+
+### 5. Run
+
+```powershell
 npm.cmd run dev
 ```
 
-- API: `http://127.0.0.1:3001/api/v1`
-- Web: `http://127.0.0.1:5173` (Vite proxies `/api` to the API)
+- API — `http://127.0.0.1:3001/api/v1`
+- Web — `http://127.0.0.1:5173` (Vite proxies `/api` to the API)
 
-Run the API on its own with `npm.cmd run dev:server`.
+Run the API alone with `npm.cmd run dev:server`. Confirm it is wired to the database by
+opening `http://127.0.0.1:3001/api/v1/ready`: it reports database latency, or 503 if the
+connection is down.
+
+---
 
 ## Scripts
 
 | Script | Purpose |
 |---|---|
-| `npm run dev` | API + web dev servers together |
+| `npm run dev` | API and web dev servers together |
 | `npm run dev:server` | API only, with watch-reload |
-| `npm run typecheck` | TypeScript, no emit |
-| `npm test` | Backend test suite (`node:test`) |
+| `npm run typecheck` | TypeScript across the server, the seed and the Prisma config |
+| `npm test` | Backend test suite (`node:test`) — needs a live database |
 | `npm run build` | Compile the API and build the web bundle |
-| `npm start` | Run the compiled API (also serves `dist/` if present) |
-
-## Layout
-
-```
-server/src/
-  app.ts                 Express application factory
-  index.ts               Process entry point, graceful shutdown
-  routes.ts              Versioned API router
-  config/env.ts          Validated environment configuration
-  core/                  Errors, logger, response envelope, validation
-  middleware/            Request correlation, logging, error handling
-  modules/<feature>/     Feature routers, services and schemas
-  testing/               Test helpers
-src/                     React frontend (owned by the frontend developer)
-prisma/                  Database schema, migrations and seed
-```
-
-## Database
-
-PostgreSQL 18, accessed through Prisma 7 with the `pg` driver adapter. The schema
-in `prisma/schema.prisma` implements the SkyLens ERD one-for-one: table and column
-names are the ERD's snake_case, mapped to camelCase in application code.
-
-### First-time setup
-
-The application connects as a dedicated, non-superuser role rather than as `postgres`,
-so a compromised API key cannot administer the cluster.
-
-```powershell
-$bin = "$env:ProgramFiles\PostgreSQL\18\bin"
-
-# 1. Create the role and its database (once, as a superuser)
-& "$bin\psql.exe" -U postgres -c "CREATE ROLE skylens LOGIN PASSWORD 'choose-a-strong-one'"
-& "$bin\psql.exe" -U postgres -c "CREATE DATABASE skylens_sales OWNER skylens ENCODING 'UTF8'"
-
-# 2. Point .env at it
-#    DATABASE_URL=postgresql://skylens:PASSWORD@127.0.0.1:5432/skylens_sales?schema=public
-
-# 3. Apply the schema and load demo data
-npm.cmd run db:deploy
-npm.cmd run db:seed
-```
-
-Verify with `curl http://127.0.0.1:3001/api/v1/ready` — it reports database latency and
-returns 503 if the connection is down.
-
-Seeded sign-ins: `admin@skylens.local` / `Admin!2345` and `sales@skylens.local` / `Sales!2345`.
-
-| Script | Purpose |
-|---|---|
+| `npm start` | Run the compiled API (also serves `dist/` when present) |
 | `npm run db:migrate` | Create and apply a migration during development |
 | `npm run db:deploy` | Apply pending migrations (CI / production) |
 | `npm run db:seed` | Load the demo tenant |
@@ -100,32 +113,11 @@ Seeded sign-ins: `admin@skylens.local` / `Admin!2345` and `sales@skylens.local` 
 | `npm run db:reset` | Drop, re-migrate and re-seed |
 | `npm run prisma:generate` | Regenerate the client after a schema change |
 
-The generated client lands in `server/src/generated/prisma` and is **not** committed —
-run `npm run prisma:generate` after cloning (`npm run build:server` does it for you).
+The generated Prisma client lands in `server/src/generated/prisma` and is **not**
+committed — run `npm run prisma:generate` after cloning (`npm run build:server` does it
+for you).
 
-### Model groups
-
-| Group | Models |
-|---|---|
-| Company & access | `Company`, `User`, `RefreshToken`, `CompanyBrain`, `Service` |
-| Campaign setup | `Campaign`, `Budget`, `SourceConnector`, `CampaignSource` |
-| Lead data | `Lead`, `CampaignLead`, `LeadEvidence`, `LeadContact`, `LeadHistory` |
-| Generation | `GenerationJob`, `SourceRun` |
-| Sales & learning | `SalesOutcome`, `FeedbackSession`, `FeedbackAnswer`, `LearningSignal`, `LearningInsight` |
-| Telemetry | `AiUsageLog` |
-
-Five models go beyond the drawn ERD because the BRD requires them: `GenerationJob`
-and `SourceRun` (asynchronous progressive generation, FR-GN-01..06 and the auditable
-"Source Run" of BRD 17), `RefreshToken` plus `User.passwordHash` (authentication), and
-the explainability columns on `CampaignLead` (`score_components_json`, `why_this_lead`,
-strong/weak signals — AC-07).
-
-### Tenant isolation
-
-Every business row reaches a `companies` row directly through `company_id` or through a
-parent that owns one, so no query can cross a tenant boundary (BRD 7.17, AC-18). The
-one deliberate exception is `source_connectors.company_id = NULL`, which marks a
-platform-wide connector any tenant may enable.
+---
 
 ## API conventions
 
@@ -142,18 +134,237 @@ Every endpoint answers with one of two shapes.
 
 ```json
 {
-  "error": { "code": "VALIDATION_FAILED", "message": "Invalid request body", "messageAr": "البيانات المرسلة غير صحيحة", "details": [] },
+  "error": {
+    "code": "VALIDATION_FAILED",
+    "message": "Invalid request body",
+    "messageAr": "البيانات المرسلة غير صحيحة",
+    "details": [{ "path": "icp.industries", "message": "At least one target industry is required" }]
+  },
   "requestId": "62eef943-aed7-4c2c-88fe-5085e84bcdd6"
 }
 ```
 
-Error codes are stable strings (`VALIDATION_FAILED`, `UNAUTHENTICATED`, `FORBIDDEN`,
-`NOT_FOUND`, `CONFLICT`, `UNPROCESSABLE`, `RATE_LIMITED`, `BUDGET_EXCEEDED`,
-`UPSTREAM_UNAVAILABLE`, `INTERNAL_ERROR`), so the UI can branch on `code` rather than
-on message text. Every response carries an `x-request-id` header; send it back in bug
-reports to find the matching server logs.
+`code` is a stable string — branch on it, never on message text:
 
-## AI provider
+| Code | Status | Meaning |
+|---|---|---|
+| `VALIDATION_FAILED` | 400 | Body, query or params failed validation; `details` carries field paths |
+| `UNAUTHENTICATED` | 401 | Missing, malformed or expired access token — refresh and retry |
+| `INVALID_CREDENTIALS` | 401 / 400 | Wrong email or password, or wrong current password |
+| `FORBIDDEN` | 403 | The role lacks the permission; `details.requiredPermissions` says which |
+| `NOT_FOUND` | 404 | Absent — **or** owned by another tenant (deliberately indistinguishable) |
+| `CONFLICT` | 409 | Would break a uniqueness or business rule |
+| `UNPROCESSABLE` | 422 | Well-formed but not currently possible |
+| `RATE_LIMITED` | 429 | Too many attempts |
+| `BUDGET_EXCEEDED` | 402 | The tenant's AI budget cap would be passed |
+| `UPSTREAM_UNAVAILABLE` | 503 | Database or AI provider unreachable |
+| `INTERNAL_ERROR` | 500 | Unexpected failure |
+
+`messageAr` is present on errors a user should read, for the Arabic RTL interface
+(BRD 7.16). Every response carries an `x-request-id` header — quote it in bug reports to
+find the matching server logs.
+
+### Using a session
+
+`POST /auth/login` returns:
+
+```json
+{
+  "data": {
+    "user": {
+      "id": "...", "name": "...", "email": "...", "role": "ADMIN",
+      "companyId": "...", "company": { "id": "...", "name": "...", "language": "AR" },
+      "permissions": ["campaign:create", "user:manage", "..."]
+    },
+    "tokens": {
+      "accessToken": "<jwt>", "expiresIn": 900, "expiresAt": "...",
+      "refreshToken": "<opaque>", "refreshExpiresAt": "...", "tokenType": "Bearer"
+    }
+  }
+}
+```
+
+Send the access token as `Authorization: Bearer <accessToken>`. It lives 15 minutes; on a
+401 with `UNAUTHENTICATED`, call `/auth/refresh` with the refresh token and retry.
+
+Refresh tokens rotate on every use — **store the new one and discard the old**.
+Presenting a spent token is treated as evidence of a leak and revokes every session for
+that user.
+
+---
+
+## Endpoints
+
+All paths below are relative to `API_PREFIX`, which defaults to `/api/v1` — so `/health`
+is served at `/api/v1/health`.
+
+### Health
+
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| `GET` | `/health` | — | Liveness: the process is up (never touches the database) |
+| `GET` | `/ready` | — | Readiness: verifies the database is reachable |
+
+`GET /api/status` (unversioned, outside the prefix) is an alias kept for the scaffold UI.
+
+### Authentication
+
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| `POST` | `/auth/login` | — | Sign in; returns the user and a token pair |
+| `POST` | `/auth/refresh` | — | Rotate the token pair |
+| `POST` | `/auth/logout` | Bearer | Revoke the presented token, or all with `allDevices: true` |
+| `GET` | `/auth/me` | Bearer | Current user, company and permissions |
+| `PATCH` | `/auth/me` | Bearer | Update own name or language |
+| `POST` | `/auth/change-password` | Bearer | Change password; ends every other session |
+
+### Users
+
+| Method | Path | Permission | Description |
+|---|---|---|---|
+| `GET` | `/users` | `user:manage` | List users in the caller's tenant |
+| `POST` | `/users` | `user:manage` | Create a user |
+| `PATCH` | `/users/:userId` | `user:manage` | Change name, role, language or active state |
+
+A tenant can never be left without an active admin: demoting or deactivating the last one
+returns `CONFLICT`.
+
+### Company
+
+| Method | Path | Permission | Description |
+|---|---|---|---|
+| `GET` | `/company` | `company:view` | Company profile and counts |
+| `PATCH` | `/company` | `company:edit` | Update name, industry, website, language |
+| `GET` | `/company/readiness` | `company:view` | Whether a campaign can be started yet (AC-01) |
+
+### Company Brain
+
+| Method | Path | Permission | Description |
+|---|---|---|---|
+| `GET` | `/company/brain` | `brain:view` | The Company Brain |
+| `PUT` | `/company/brain` | `brain:edit` | Create or fully replace it |
+| `PATCH` | `/company/brain` | `brain:edit` | Replace only the named sections |
+| `POST` | `/company/brain/structure` | `brain:edit` | Derive the structured profile, ICP and search context |
+
+The response keeps what the user typed apart from what the AI derived:
+
+```json
+{
+  "data": {
+    "profile": { "name": "...", "description": "..." },
+    "icp": { "industries": ["..."], "locations": ["..."] },
+    "inScopeRules": [], "outScopeRules": [], "salesKnowledge": {},
+    "structured": {
+      "profile": {}, "icp": {},
+      "generatedAt": "2026-09-09T…", "model": "mock-reasoning", "simulated": true
+    },
+    "isStructured": true
+  }
+}
+```
+
+FR-CB-05 is the reason for the split: structuring writes only to `structured`, so
+re-running it can never overwrite the user's own input.
+
+### Services
+
+| Method | Path | Permission | Description |
+|---|---|---|---|
+| `GET` | `/services` | `service:view` | List services (`?includeInactive=true` for retired ones) |
+| `GET` | `/services/:serviceId` | `service:view` | One service |
+| `POST` | `/services` | `service:manage` | Create a service |
+| `PATCH` | `/services/:serviceId` | `service:manage` | Update a service |
+| `DELETE` | `/services/:serviceId` | `service:manage` | Retire a service |
+
+`DELETE` **deactivates rather than deletes**: a campaign holds a required reference to
+the service it targeted, and BR-03 depends on that history staying readable. Retired
+services are hidden from the default list so new campaigns cannot select them.
+
+---
+
+## Permissions
+
+`user.permissions` from `/auth/login` and `/auth/me` is the authoritative list for
+enabling or hiding actions in the UI. Check the permission string; do not infer
+capability from `role`.
+
+| Permission | Admin | Sales |
+|---|---|---|
+| `company:view`, `brain:view`, `service:view` | yes | yes |
+| `campaign:view`, `campaign:create`, `campaign:edit` | yes | yes |
+| `leads:generate`, `lead:view`, `lead:print` | yes | yes |
+| `outcome:record`, `feedback:answer` | yes | yes |
+| `learning:view`, `dashboard:view` | yes | yes |
+| `budget:view-summary` | yes | yes |
+| `company:edit`, `brain:edit`, `service:manage` | yes | no |
+| `budget:view-full`, `budget:manage` | yes | no |
+| `learning:decide` | yes | no |
+| `user:manage`, `connector:manage` | yes | no |
+
+No role holds a score-editing permission. BR-02 forbids manual score changes for
+everyone, so the capability does not exist rather than being granted and then blocked.
+
+This table mirrors `server/src/core/permissions.ts`, which encodes the BRD section 5
+matrix directly — that file is the source of truth.
+
+---
+
+## Architecture
+
+```
+server/src/
+  app.ts                 Express application factory
+  index.ts               Process entry point, graceful shutdown
+  routes.ts              Versioned API router
+  config/env.ts          Validated environment configuration
+  core/                  Errors, logger, response envelope, validation,
+                         passwords, tokens, permissions, tenant scoping
+  middleware/            Request correlation, logging, auth, error handling
+  db/                    Prisma client and the JSON-column bridge
+  ai/                    Provider-neutral AI layer
+    providers/           mock, anthropic, openai
+  modules/<feature>/     Feature routers, services, schemas and tests
+  generated/prisma/      Generated client (git-ignored)
+  testing/               Test helpers
+prisma/                  Schema, migrations and seed
+src/                     React frontend (owned by the frontend developer)
+```
+
+### Database
+
+`prisma/schema.prisma` implements the SkyLens ERD one-for-one: table and column names are
+the ERD's snake_case, mapped to camelCase in application code.
+
+| Group | Models |
+|---|---|
+| Company & access | `Company`, `User`, `RefreshToken`, `CompanyBrain`, `Service` |
+| Campaign setup | `Campaign`, `Budget`, `SourceConnector`, `CampaignSource` |
+| Lead data | `Lead`, `CampaignLead`, `LeadEvidence`, `LeadContact`, `LeadHistory` |
+| Generation | `GenerationJob`, `SourceRun` |
+| Sales & learning | `SalesOutcome`, `FeedbackSession`, `FeedbackAnswer`, `LearningSignal`, `LearningInsight` |
+| Telemetry | `AiUsageLog` |
+
+Five additions go beyond the drawn ERD because the BRD requires them:
+
+- `GenerationJob` and `SourceRun` — asynchronous progressive generation (FR-GN-01..06)
+  and the auditable "Source Run" of BRD 17.
+- `RefreshToken` and `User.passwordHash` — the ERD has no way to authenticate anyone.
+- The explainability columns on `CampaignLead` (`score_components_json`,
+  `why_this_lead`, strong/weak signals) — AC-07.
+
+### Tenant isolation
+
+Every business row reaches a `companies` row directly through `company_id` or through a
+parent that owns one, so no query can cross a tenant boundary (BRD 7.17). The one
+deliberate exception is `source_connectors.company_id = NULL`, which marks a
+platform-wide connector any tenant may enable.
+
+In code, tenant-owned queries take their filter from `tenantScope(request)`, and rows
+fetched by id are re-checked with `assertTenantOwned`. A cross-tenant reference answers
+**404, not 403** — confirming that an id exists but belongs to someone else is itself a
+leak. `server/src/modules/auth/auth.test.ts` proves this with two real tenants (AC-18).
+
+### AI provider
 
 BRD section 12 requires the provider and model to stay configurable, so nothing above
 `server/src/ai/providers/` knows which vendor is in play. `AI_PROVIDER` selects one:
@@ -164,151 +375,76 @@ BRD section 12 requires the provider and model to stay configurable, so nothing 
 | `anthropic` | Official Anthropic SDK. Defaults to `claude-opus-5` (reasoning) and `claude-haiku-4-5` (fast). |
 | `openai` | Official OpenAI SDK. Defaults to `gpt-4.1` and `gpt-4.1-mini`. |
 
+Override the models with `AI_MODEL_REASONING` and `AI_MODEL_FAST`.
+
 The mock is not a stub — each operation has a handler that produces a plausible,
 schema-valid answer, which is what lets the pipeline be built and tested before a key
-exists. It still obeys BR-05: it never invents a company, contact or piece of evidence.
+exists. It still obeys BR-05: it never invents a company, a contact or a piece of
+evidence.
 
 Every AI call goes through `runAi()`, which writes an `ai_usage_logs` row with input
 tokens, output tokens, search calls and cost as separate components, and increments the
 tenant's monthly spend (BRD 7.15).
 
-**Pricing.** Anthropic list prices ship in `server/src/ai/pricing.ts`. OpenAI prices do
-not: a guessed rate would silently corrupt spend tracking and budget enforcement, so a
-model with no known rate records **zero** cost and logs a warning. Set real rates with
-`AI_PRICING_JSON` before running OpenAI in production.
+**Pricing.** Anthropic list prices ship in `server/src/ai/pricing.ts`. OpenAI prices
+deliberately do not: a guessed rate would silently corrupt spend tracking and budget
+enforcement, so a model with no known rate records **zero** cost and logs a warning. Set
+real rates with `AI_PRICING_JSON` before running OpenAI in production.
+
+---
 
 ## Security
 
-- Passwords are hashed with scrypt (memory-hard, from Node's `crypto`), never stored
+- Passwords are hashed with scrypt (memory-hard, from Node's own `crypto`), never stored
   or logged in the clear.
 - Access tokens are 15-minute HS256 JWTs carrying the tenant and role, so an ordinary
   request needs no database round-trip to be authorised.
-- Refresh tokens are 48 random bytes stored only as a SHA-256 digest, and they rotate
-  on every use. Presenting a spent token revokes every session for that user.
-- Unknown email and wrong password return the identical error after the identical
-  amount of CPU work, so login cannot be used to enumerate accounts.
-- Login and password-change are rate limited per IP and email.
+- Refresh tokens are 48 random bytes stored only as a SHA-256 digest, and they rotate on
+  every use. Presenting a spent token revokes every session for that user.
+- Unknown email and wrong password return the identical error after the identical amount
+  of CPU work, so login cannot be used to enumerate accounts.
+- Login and password change are rate limited per IP and email.
 - Deactivating or demoting a user revokes their sessions immediately.
 - A tenant can never be left without an active admin.
+- Secrets are redacted from logs, and internal error details never reach a client in
+  production.
 
-### Tenant isolation
+### Known issues
 
-Tenant-owned queries take their filter from `tenantScope(request)`, and rows fetched by
-id are checked with `assertTenantOwned`. A cross-tenant reference answers **404, not
-403** — confirming that an id exists but belongs to someone else is itself a leak.
-`server/src/modules/auth/auth.test.ts` proves this with two real tenants (AC-18).
+- `npm audit` reports two high-severity advisories in the Prisma **CLI's** dependencies
+  (`@prisma/config` → `deepmerge-ts`, and the bundled `mysql2`, which this project does
+  not use). Neither ships in the API runtime. The published fix is a downgrade to Prisma
+  6, which would be a larger regression than the exposure.
+- Prisma is pinned to `7.10.0`. npm's `latest` tag currently resolves to an `8.0.0`
+  release candidate; do not let a lockfile refresh drag the project onto it.
 
-## Endpoints
+---
 
-### Health
+## Testing
 
-| Method | Path | Auth | Description |
-|---|---|---|---|
-| `GET` | `/api/v1/health` | - | Liveness: process is up (never touches the database) |
-| `GET` | `/api/v1/ready` | - | Readiness: verifies the database is reachable |
-| `GET` | `/api/status` | - | Unversioned alias kept for the scaffold UI |
-
-### Authentication
-
-| Method | Path | Auth | Description |
-|---|---|---|---|
-| `POST` | `/api/v1/auth/login` | - | Sign in; returns the user and a token pair |
-| `POST` | `/api/v1/auth/refresh` | - | Rotate the token pair |
-| `POST` | `/api/v1/auth/logout` | Bearer | Revoke the presented token, or all with `allDevices` |
-| `GET` | `/api/v1/auth/me` | Bearer | Current user, company and permissions |
-| `PATCH` | `/api/v1/auth/me` | Bearer | Update own name or language |
-| `POST` | `/api/v1/auth/change-password` | Bearer | Change password; ends all other sessions |
-
-### Company, Brain and services
-
-| Method | Path | Auth | Description |
-|---|---|---|---|
-| `GET` | `/api/v1/company` | `company:view` | Company profile and counts |
-| `PATCH` | `/api/v1/company` | `company:edit` | Update name, industry, website, language |
-| `GET` | `/api/v1/company/readiness` | `company:view` | Whether a campaign can be started yet (AC-01) |
-| `GET` | `/api/v1/company/brain` | `brain:view` | The Company Brain |
-| `PUT` | `/api/v1/company/brain` | `brain:edit` | Create or fully replace it |
-| `PATCH` | `/api/v1/company/brain` | `brain:edit` | Replace only the named sections |
-| `POST` | `/api/v1/company/brain/structure` | `brain:edit` | Derive the structured profile, ICP and search context |
-| `GET` | `/api/v1/services` | `service:view` | List services (`?includeInactive=true` for retired ones) |
-| `GET` | `/api/v1/services/:serviceId` | `service:view` | One service |
-| `POST` | `/api/v1/services` | `service:manage` | Create a service |
-| `PATCH` | `/api/v1/services/:serviceId` | `service:manage` | Update a service |
-| `DELETE` | `/api/v1/services/:serviceId` | `service:manage` | Retire a service (deactivates, never deletes) |
-
-The Brain response separates what the user typed from what the AI derived:
-
-```json
-{
-  "data": {
-    "profile": { "name": "...", "description": "..." },
-    "icp": { "industries": ["..."], "locations": ["..."] },
-    "inScopeRules": [...], "outScopeRules": [...], "salesKnowledge": {...},
-    "structured": { "profile": {...}, "icp": {...}, "generatedAt": "...", "model": "...", "simulated": true },
-    "isStructured": true
-  }
-}
+```powershell
+npm.cmd test
 ```
 
-FR-CB-05 is the reason for the split: structuring writes only to `structured`, so
-re-running it can never lose the user's own input. Services are **retired, not deleted** —
-campaigns hold a required reference to the service they targeted, and BR-03 relies on
-that history staying readable.
+The suite needs a live database — it creates its own tenants and fixtures and removes
+them afterwards, so it never touches seeded rows. AI-dependent paths run against the mock
+provider, so no test makes a network call or costs money.
 
-### Users (Admin only)
+40 tests currently pass, covering the HTTP foundation, authentication, cross-tenant
+isolation (AC-18), the permission matrix, the Company Brain and AI usage accounting.
 
-| Method | Path | Auth | Description |
-|---|---|---|---|
-| `GET` | `/api/v1/users` | `user:manage` | List users in the caller's tenant |
-| `POST` | `/api/v1/users` | `user:manage` | Create a user |
-| `PATCH` | `/api/v1/users/:userId` | `user:manage` | Change name, role, language or active state |
-
-#### Using a session
-
-`POST /auth/login` returns:
-
-```json
-{
-  "data": {
-    "user": { "id": "...", "name": "...", "email": "...", "role": "ADMIN",
-              "companyId": "...", "company": { "id": "...", "name": "..." },
-              "permissions": ["campaign:create", "user:manage", "..."] },
-    "tokens": { "accessToken": "<jwt>", "expiresIn": 900, "expiresAt": "...",
-                "refreshToken": "<opaque>", "refreshExpiresAt": "...", "tokenType": "Bearer" }
-  }
-}
-```
-
-Send the access token as `Authorization: Bearer <accessToken>`. It lives 15 minutes;
-when a call returns 401 with `UNAUTHENTICATED`, call `/auth/refresh` with the refresh
-token and retry. Refresh tokens rotate on every use — **store the new one and discard
-the old**, because presenting a spent token is treated as a leak and revokes every
-session for that user.
-
-`user.permissions` is the authoritative list for hiding actions in the UI. Do not infer
-capability from `role`; check the permission string. Note that no role holds a
-score-editing permission — BR-02 forbids manual score changes for everyone.
-
-| Permission | Admin | Sales |
-|---|---|---|
-| `company:view`, `brain:view`, `service:view` | yes | yes |
-| `campaign:view/create/edit`, `leads:generate`, `lead:view/print` | yes | yes |
-| `outcome:record`, `feedback:answer`, `learning:view`, `dashboard:view` | yes | yes |
-| `budget:view-summary` | yes | yes |
-| `company:edit`, `brain:edit`, `service:manage` | yes | no |
-| `budget:view-full`, `budget:manage` | yes | no |
-| `learning:decide`, `user:manage`, `connector:manage` | yes | no |
+---
 
 ## Build progress
 
-- [x] **Part 1 — Foundation**: TypeScript, config, errors, logging, validation, health, tests
+- [x] **Part 1 — Foundation**: TypeScript, config, errors, logging, validation, health
 - [x] **Part 2 — Database**: 22 tables, 24 enums, migration and seed
 - [x] **Part 3 — Auth & tenant isolation**: JWT sessions, refresh rotation, permissions
 - [x] **Part 4 — Company Brain & services**: AI provider layer, brain CRUD, AI structuring
-- [ ] Part 5 — Campaigns, budget & cost estimation
-- [ ] Part 6 — Lead generation pipeline
-- [ ] Part 7 — Lead list, details & sales copilot
-- [ ] Part 8 — Outcomes & adaptive feedback
+- [ ] Part 5 — Campaigns, budget and cost estimation
+- [ ] Part 6 — Lead generation pipeline (discovery → enrichment → verification → scoring)
+- [ ] Part 7 — Lead list, details and sales copilot
+- [ ] Part 8 — Outcomes and adaptive feedback
 - [ ] Part 9 — Learning engine
-- [ ] Part 10 — Dashboard & KPIs
-- [ ] Part 11 — API documentation & handoff
+- [ ] Part 10 — Dashboard and KPIs
+- [ ] Part 11 — API documentation and handoff

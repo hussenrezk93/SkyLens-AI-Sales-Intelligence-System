@@ -72,6 +72,16 @@ export const unprocessable = (message: string, options: AppErrorOptions = {}) =>
 export const rateLimited = (message = 'Too many requests', options: AppErrorOptions = {}) =>
   new AppError(429, message, { code: ErrorCode.RATE_LIMITED, ...options });
 
+/**
+ * BR-15 — the tenant's monthly AI budget or hard cap would be passed.
+ *
+ * 402 rather than 403: the request is well-formed and the caller is entitled to
+ * make it; what blocks it is spend, which the UI must surface differently from
+ * a permission failure.
+ */
+export const budgetExceeded = (message: string, options: AppErrorOptions = {}) =>
+  new AppError(402, message, { code: ErrorCode.BUDGET_EXCEEDED, ...options });
+
 export const internal = (message = 'Internal server error', options: AppErrorOptions = {}) =>
   new AppError(500, message, { code: ErrorCode.INTERNAL_ERROR, ...options });
 
