@@ -15,3 +15,6 @@ logs/
 # OS / editor noise
 .DS_Store
 Thumbs.db
+
+# Prisma generated client (recreated by: npm run prisma:generate)
+server/src/generated/

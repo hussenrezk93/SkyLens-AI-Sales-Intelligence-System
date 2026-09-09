@@ -1,0 +1,10 @@
+{
+  // Type-checks the files that live outside the compiled server bundle:
+  // the Prisma CLI config and the seed script, both run directly via tsx.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "noEmit": true
+  },
+  "include": ["prisma.config.ts", "prisma/**/*.ts", "server/src/generated/**/*.ts"]
+}

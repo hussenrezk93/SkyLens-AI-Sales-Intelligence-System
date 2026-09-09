@@ -1,6 +1,7 @@
 import { createApp } from './app.js';
 import { env } from './config/env.js';
 import { logger } from './core/logger.js';
+import { disconnectDatabase } from './db/prisma.js';
 
 /**
  * Process entry point: boots the HTTP server and shuts it down cleanly so that
@@ -34,11 +35,18 @@ function shutdown(signal: string): void {
   }, SHUTDOWN_TIMEOUT_MS);
   force.unref();
 
-  server.close(error => {
+  server.close(async error => {
     if (error) {
       logger.error({ err: error }, 'Error while closing HTTP server');
       process.exit(1);
     }
+
+    try {
+      await disconnectDatabase();
+    } catch (disconnectError) {
+      logger.error({ err: disconnectError }, 'Error while closing the database pool');
+    }
+
     logger.info('Shutdown complete');
     process.exit(0);
   });

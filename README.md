@@ -60,6 +60,64 @@ src/                     React frontend (owned by the frontend developer)
 prisma/                  Database schema, migrations and seed
 ```
 
+## Database
+
+PostgreSQL 18, accessed through Prisma 7 with the `pg` driver adapter. The schema
+in `prisma/schema.prisma` implements the SkyLens ERD one-for-one: table and column
+names are the ERD's snake_case, mapped to camelCase in application code.
+
+### First-time setup
+
+```powershell
+# 1. Create the database (once)
+& "C:\Program Files\PostgreSQL8in\createdb.exe" -U postgres skylens_sales
+
+# 2. Point .env at it
+#    DATABASE_URL=postgresql://postgres:PASSWORD@127.0.0.1:5432/skylens_sales?schema=public
+
+# 3. Apply the schema and load demo data
+npm.cmd run db:deploy
+npm.cmd run db:seed
+```
+
+Seeded sign-ins: `admin@skylens.local` / `Admin!2345` and `sales@skylens.local` / `Sales!2345`.
+
+| Script | Purpose |
+|---|---|
+| `npm run db:migrate` | Create and apply a migration during development |
+| `npm run db:deploy` | Apply pending migrations (CI / production) |
+| `npm run db:seed` | Load the demo tenant |
+| `npm run db:studio` | Browse the data in Prisma Studio |
+| `npm run db:reset` | Drop, re-migrate and re-seed |
+| `npm run prisma:generate` | Regenerate the client after a schema change |
+
+The generated client lands in `server/src/generated/prisma` and is **not** committed —
+run `npm run prisma:generate` after cloning (`npm run build:server` does it for you).
+
+### Model groups
+
+| Group | Models |
+|---|---|
+| Company & access | `Company`, `User`, `RefreshToken`, `CompanyBrain`, `Service` |
+| Campaign setup | `Campaign`, `Budget`, `SourceConnector`, `CampaignSource` |
+| Lead data | `Lead`, `CampaignLead`, `LeadEvidence`, `LeadContact`, `LeadHistory` |
+| Generation | `GenerationJob`, `SourceRun` |
+| Sales & learning | `SalesOutcome`, `FeedbackSession`, `FeedbackAnswer`, `LearningSignal`, `LearningInsight` |
+| Telemetry | `AiUsageLog` |
+
+Five models go beyond the drawn ERD because the BRD requires them: `GenerationJob`
+and `SourceRun` (asynchronous progressive generation, FR-GN-01..06 and the auditable
+"Source Run" of BRD 17), `RefreshToken` plus `User.passwordHash` (authentication), and
+the explainability columns on `CampaignLead` (`score_components_json`, `why_this_lead`,
+strong/weak signals — AC-07).
+
+### Tenant isolation
+
+Every business row reaches a `companies` row directly through `company_id` or through a
+parent that owns one, so no query can cross a tenant boundary (BRD 7.17, AC-18). The
+one deliberate exception is `source_connectors.company_id = NULL`, which marks a
+platform-wide connector any tenant may enable.
+
 ## API conventions
 
 Every endpoint answers with one of two shapes.
@@ -90,13 +148,14 @@ reports to find the matching server logs.
 
 | Method | Path | Description |
 |---|---|---|
-| `GET` | `/api/v1/health` | Liveness probe with runtime details |
+| `GET` | `/api/v1/health` | Liveness — process is up (never touches the database) |
+| `GET` | `/api/v1/ready` | Readiness — verifies the database is reachable |
 | `GET` | `/api/status` | Unversioned alias kept for the scaffold UI |
 
 ## Build progress
 
 - [x] **Part 1 — Foundation**: TypeScript, config, errors, logging, validation, health, tests
-- [ ] Part 2 — Database (Prisma schema, migrations, seed)
+- [x] **Part 2 — Database**: 22 tables, 24 enums, migration and seed
 - [ ] Part 3 — Auth & tenant isolation
 - [ ] Part 4 — Company Brain & services
 - [ ] Part 5 — Campaigns, budget & cost estimation

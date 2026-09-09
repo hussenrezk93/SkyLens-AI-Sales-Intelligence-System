@@ -1,0 +1,933 @@
+// ---------------------------------------------------------------------------
+// SkyLens AI Sales Intelligence — data model
+//
+// Implements `SkyLens_AI_Sales_ERD` on PostgreSQL. Table and column names are
+// kept exactly as the ERD spells them (snake_case) via @map/@@map, while the
+// Prisma models use idiomatic camelCase for application code.
+//
+// Multi-tenancy (BRD 7.17): every business record reaches a `companies` row
+// either directly through `company_id` or through a parent that owns one. No
+// query in the application layer may cross that boundary.
+//
+// Fields marked "beyond ERD" are required by the BRD but were not drawn on the
+// diagram — asynchronous generation jobs (FR-GN-01..06), scoring explainability
+// (AC-07) and password/session storage for authentication.
+// ---------------------------------------------------------------------------
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../server/src/generated/prisma"
+  moduleFormat = "esm"
+  runtime      = "nodejs"
+}
+
+// Prisma 7 moves the connection URL out of the schema: `prisma.config.ts`
+// supplies it to the CLI, and the application passes a driver adapter to the
+// PrismaClient constructor (see server/src/db/prisma.ts).
+datasource db {
+  provider = "postgresql"
+}
+
+// ===========================================================================
+// Enums — the vocabularies fixed by the BRD
+// ===========================================================================
+
+/// BRD 5: only two roles exist in the MVP.
+enum UserRole {
+  ADMIN
+  SALES
+
+  @@map("user_role")
+}
+
+/// BRD 7.16: UI and AI both operate in Arabic and English.
+enum Language {
+  AR
+  EN
+
+  @@map("language")
+}
+
+/// BRD 4: the MVP generates B2B leads only; B2C is a later phase.
+enum TargetType {
+  B2B
+  B2C
+
+  @@map("target_type")
+}
+
+/// BRD 7.7: the three quality modes offered before generation.
+enum QualityMode {
+  HIGH_QUALITY
+  BALANCED
+  MORE_LEADS
+
+  @@map("quality_mode")
+}
+
+/// Lifecycle of a campaign. PARTIAL exists because an interrupted job must keep
+/// its completed leads and offer "retry remaining" (FR-GN-06).
+enum CampaignStatus {
+  DRAFT
+  READY
+  GENERATING
+  PARTIAL
+  COMPLETED
+  FAILED
+  ARCHIVED
+
+  @@map("campaign_status")
+}
+
+/// BRD 7.6 — the AI judgement on lead quality. Score > 75 means QUALIFIED (BR-01).
+enum QualificationStatus {
+  QUALIFIED
+  REVIEW
+  LOW_PRIORITY
+
+  @@map("qualification_status")
+}
+
+/// BRD 7.5 / FR-VF-04 — how well the important claims are backed by sources.
+enum VerificationStatus {
+  VERIFIED
+  PARTIALLY_VERIFIED
+  NEEDS_REVIEW
+
+  @@map("verification_status")
+}
+
+/// BRD 7.11 — what happened after the sales team made contact. Deliberately
+/// separate from `QualificationStatus`; the two must never be conflated.
+enum SalesState {
+  NEW
+  READY_TO_CONTACT
+  CONTACT_ATTEMPTED
+  FOLLOW_UP_NEEDED
+  NEGOTIATING
+  CLOSED_WON
+  CLOSED_LOST
+
+  @@map("sales_state")
+}
+
+/// BRD 7.11 — the outcome the user records after contacting a lead.
+/// NO_ANSWER and COULD_NOT_REACH never imply LOST (BR-08).
+enum OutcomeType {
+  WON
+  LOST
+  INTERESTED
+  FOLLOW_UP
+  NOT_INTERESTED
+  NO_ANSWER
+  WRONG_FIT
+  EXISTING_PROVIDER
+  COULD_NOT_REACH
+
+  @@map("outcome_type")
+}
+
+/// BRD 7.12 — the structured reason behind a negative or ambiguous outcome.
+/// OTHER forces a free-text note that the AI then classifies (BR-07).
+enum ReasonCode {
+  PRICE
+  TIMING
+  NO_NEED
+  WRONG_FIT
+  EXISTING_PROVIDER
+  NO_BUDGET
+  NO_DECISION_MAKER
+  WRONG_CONTACT
+  BAD_CONTACT_DETAILS
+  NOT_THE_RIGHT_INDUSTRY
+  COMPANY_TOO_SMALL
+  COMPANY_TOO_LARGE
+  WRONG_LOCATION
+  OTHER
+
+  @@map("reason_code")
+}
+
+/// Whether a discovered contact channel was confirmed against a source.
+enum ContactVerificationStatus {
+  VERIFIED
+  UNVERIFIED
+  INVALID
+
+  @@map("contact_verification_status")
+}
+
+/// BRD 7.4 / FR-DD-03 — the families of allowed data sources.
+enum ConnectorProvider {
+  WEB_SEARCH
+  COMPANY_WEBSITE
+  BUSINESS_DIRECTORY
+  MAPS_BUSINESS_DATABASE
+  PUBLIC_BUSINESS_API
+  SOCIAL_SOURCE
+  CUSTOM
+
+  @@map("connector_provider")
+}
+
+enum ConnectorStatus {
+  ACTIVE
+  INACTIVE
+  ERROR
+
+  @@map("connector_status")
+}
+
+/// BRD 7.8 / FR-GN-02 — the stages surfaced to the user during generation.
+enum GenerationStage {
+  QUEUED
+  DISCOVERY
+  ENRICHMENT
+  VERIFICATION
+  SCORING
+  FINALIZING
+  DONE
+
+  @@map("generation_stage")
+}
+
+/// PARTIAL keeps completed leads after an interruption so a retry never redoes
+/// finished work (FR-GN-06, AC-16).
+enum GenerationJobStatus {
+  QUEUED
+  RUNNING
+  PARTIAL
+  COMPLETED
+  FAILED
+  CANCELLED
+
+  @@map("generation_job_status")
+}
+
+enum SourceRunStatus {
+  RUNNING
+  SUCCEEDED
+  FAILED
+  RATE_LIMITED
+  SKIPPED
+
+  @@map("source_run_status")
+}
+
+/// BRD 7.12 — an adaptive feedback conversation attached to one outcome.
+enum FeedbackSessionStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  SKIPPED
+
+  @@map("feedback_session_status")
+}
+
+enum FeedbackQuestionType {
+  SINGLE_CHOICE
+  MULTI_CHOICE
+  FREE_TEXT
+  BOOLEAN
+  DATE
+  SCALE
+
+  @@map("feedback_question_type")
+}
+
+/// BRD 7.13 — what a learning signal is actually about.
+enum LearningSignalType {
+  WRONG_FIT_REASON
+  WIN_DRIVER
+  LOSS_DRIVER
+  CONTACT_QUALITY
+  TIMING
+  PRICE_SENSITIVITY
+  EXISTING_PROVIDER
+  ICP_ADJUSTMENT
+  SOURCE_QUALITY
+  EVIDENCE_QUALITY
+  OTHER
+
+  @@map("learning_signal_type")
+}
+
+/// BRD 7.13 — the maturity ladder a pattern climbs before it may affect search.
+enum PatternStage {
+  NEW_SIGNAL
+  EMERGING_PATTERN
+  STRONG_PATTERN
+  CONFIRMED_INSIGHT
+
+  @@map("pattern_stage")
+}
+
+/// BRD 7.13 / BR-11 — only ACCEPTED insights become active learning rules.
+enum InsightStatus {
+  NEW
+  ACCEPTED
+  IGNORED
+
+  @@map("insight_status")
+}
+
+enum ConfidenceLevel {
+  LOW
+  MEDIUM
+  HIGH
+
+  @@map("confidence_level")
+}
+
+/// BRD 7.15 — every AI or search operation is logged separately so cost can be
+/// attributed to a campaign, a lead and an operation type.
+enum AiOperationType {
+  BRAIN_STRUCTURING
+  SEARCH_STRATEGY
+  DISCOVERY
+  ENRICHMENT
+  VERIFICATION
+  SCORING
+  COPILOT
+  FEEDBACK_QUESTIONS
+  FEEDBACK_CLASSIFICATION
+  LEARNING_AGGREGATION
+  OTHER
+
+  @@map("ai_operation_type")
+}
+
+/// BRD 7.11 — every meaningful change is appended to the lead timeline.
+enum LeadEventType {
+  GENERATED
+  ENRICHED
+  VERIFIED
+  SCORED
+  VIEWED
+  COPILOT_USED
+  CONTACT_ATTEMPTED
+  OUTCOME_RECORDED
+  FEEDBACK_COMPLETED
+  SALES_STATE_CHANGED
+  FOLLOW_UP_SCHEDULED
+  REAPPEARED_IN_CAMPAIGN
+  NOTE_ADDED
+
+  @@map("lead_event_type")
+}
+
+// ===========================================================================
+// 1. Company & Access — the tenant boundary (ERD group 1)
+// ===========================================================================
+
+/// A tenant. Everything else in the schema is owned by exactly one company,
+/// directly or through a parent (BRD 7.17).
+model Company {
+  id        String   @id @default(uuid(7)) @map("company_id")
+  name      String   @db.VarChar(200)
+  industry  String?  @db.VarChar(120)
+  website   String?  @db.VarChar(500)
+  language  Language @default(AR)
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  brain            CompanyBrain?
+  users            User[]
+  services         Service[]
+  campaigns        Campaign[]
+  budgets          Budget[]
+  sourceConnectors SourceConnector[]
+  leads            Lead[]
+  generationJobs   GenerationJob[]
+  learningSignals  LearningSignal[]
+  learningInsights LearningInsight[]
+  aiUsageLogs      AiUsageLog[]
+
+  @@index([isActive])
+  @@map("companies")
+}
+
+/// A member of one tenant. Email is globally unique so sign-in needs no tenant
+/// selection; `password_hash` is beyond the ERD but required to authenticate.
+model User {
+  id           String   @id @default(uuid(7)) @map("user_id")
+  companyId    String   @map("company_id")
+  name         String   @db.VarChar(150)
+  email        String   @unique @db.VarChar(255)
+  passwordHash String   @map("password_hash") @db.VarChar(255)
+  role         UserRole @default(SALES)
+  language     Language @default(AR)
+  isActive     Boolean  @default(true) @map("is_active")
+  lastLoginAt  DateTime? @map("last_login_at")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  company           Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  refreshTokens     RefreshToken[]
+  createdCampaigns  Campaign[]        @relation("CampaignCreatedBy")
+  salesOutcomes     SalesOutcome[]
+  feedbackSessions  FeedbackSession[]
+  acceptedInsights  LearningInsight[] @relation("InsightAcceptedBy")
+  leadHistoryEvents LeadHistory[]
+
+  @@index([companyId, isActive])
+  @@index([companyId, role])
+  @@map("users")
+}
+
+/// Hashed refresh tokens for session rotation. Beyond the ERD; needed to issue
+/// and revoke sessions without keeping raw tokens at rest (BRD 11, Security).
+model RefreshToken {
+  id         String    @id @default(uuid(7)) @map("token_id")
+  userId     String    @map("user_id")
+  tokenHash  String    @unique @map("token_hash") @db.VarChar(128)
+  expiresAt  DateTime  @map("expires_at")
+  revokedAt  DateTime? @map("revoked_at")
+  userAgent  String?   @map("user_agent") @db.VarChar(400)
+  ipAddress  String?   @map("ip_address") @db.VarChar(64)
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+/// BRD 7.1 — the structured context that tells the AI who the tenant is, what
+/// it sells, and who is a good or bad fit. Exactly one per company.
+///
+/// `profile_json` and `icp_json` keep BOTH the raw form input and the
+/// AI-structured version: FR-CB-05 forbids overwriting what the user typed.
+model CompanyBrain {
+  id             String   @id @default(uuid(7)) @map("brain_id")
+  companyId      String   @unique @map("company_id")
+  /// { raw: <form input>, structured: <AI output>, structuredAt, model }
+  profileJson    Json     @default("{}") @map("profile_json")
+  /// Ideal customer profile: industries, sizes, locations, buyer traits.
+  icpJson        Json     @default("{}") @map("icp_json")
+  /// FR-CB-03 — Good Fit rules. [{ dimension, operator, values, weight, note }]
+  inScopeRules   Json     @default("[]") @map("in_scope_rules")
+  /// FR-CB-03 — Bad Fit / exclusion rules, same shape as `in_scope_rules`.
+  outScopeRules  Json     @default("[]") @map("out_scope_rules")
+  /// FR-CB-04 — selling points, common objections, past winners, competitors.
+  salesKnowledge Json     @default("{}") @map("sales_knowledge")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@map("company_brains")
+}
+
+/// BRD 7.1 / FR-CB-02 — one service per campaign keeps search and scoring sharp.
+model Service {
+  id            String   @id @default(uuid(7)) @map("service_id")
+  companyId     String   @map("company_id")
+  name          String   @db.VarChar(200)
+  description   String?  @db.Text
+  priceRange    String?  @map("price_range") @db.VarChar(120)
+  problemSolved String?  @map("problem_solved") @db.Text
+  keyBenefit    String?  @map("key_benefit") @db.Text
+  isActive      Boolean  @default(true) @map("is_active")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  company          Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  campaigns        Campaign[]
+  learningInsights LearningInsight[]
+
+  @@unique([companyId, name])
+  @@index([companyId, isActive])
+  @@map("services")
+}
+
+// ===========================================================================
+// 2. Campaign Setup (ERD group 2)
+// ===========================================================================
+
+/// BRD 7.2 — one campaign targets exactly one service (FR-CB-02). Generation
+/// never starts on its own: it waits for the Generate Leads button (BR-12).
+model Campaign {
+  id              String         @id @default(uuid(7)) @map("campaign_id")
+  companyId       String         @map("company_id")
+  serviceId       String         @map("service_id")
+  createdByUserId String         @map("created_by_user_id")
+  name            String         @db.VarChar(200)
+  goal            String?        @db.Text
+  targetType      TargetType     @default(B2B) @map("target_type")
+  /// FR-CA-02 — { industries[], locations[], companySizes[], keywords[], excludes[] }
+  targetFilters   Json           @default("{}") @map("target_filters_json")
+  qualityMode     QualityMode    @default(BALANCED) @map("quality_mode")
+  requestedLeads  Int            @default(50) @map("requested_leads")
+  status          CampaignStatus @default(DRAFT)
+  /// FR-CA-04 — the estimate shown before Generate, kept for later comparison.
+  estimatedCost   Decimal?       @map("estimated_cost") @db.Decimal(12, 4)
+  estimatedSeconds Int?          @map("estimated_seconds")
+  archivedAt      DateTime?      @map("archived_at")
+  createdAt       DateTime       @default(now()) @map("created_at")
+  updatedAt       DateTime       @updatedAt @map("updated_at")
+
+  company        Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  service        Service          @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  createdBy      User             @relation("CampaignCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  sources        CampaignSource[]
+  campaignLeads  CampaignLead[]
+  generationJobs GenerationJob[]
+  aiUsageLogs    AiUsageLog[]
+
+  @@index([companyId, status])
+  @@index([companyId, createdAt])
+  @@index([serviceId])
+  @@map("campaigns")
+}
+
+/// BRD 7.15 — one budget row per tenant per month. `hard_limit` is the optional
+/// hard cap: when set, a job that would exceed it is blocked before any spend
+/// reaches the provider (BR-15).
+model Budget {
+  id           String   @id @default(uuid(7)) @map("budget_id")
+  companyId    String   @map("company_id")
+  /// First day of the budget month, stored as a date (e.g. 2026-09-01).
+  month        DateTime @db.Date
+  monthlyLimit Decimal  @map("monthly_limit") @db.Decimal(12, 2)
+  spentAmount  Decimal  @default(0) @map("spent_amount") @db.Decimal(12, 6)
+  hardLimit    Decimal? @map("hard_limit") @db.Decimal(12, 2)
+  currency     String   @default("USD") @db.VarChar(3)
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, month])
+  @@map("budgets")
+}
+
+/// BRD 7.4 / FR-DD-02 — pluggable sources so the product never depends on a
+/// single platform. A NULL `company_id` marks a platform-wide connector that
+/// every tenant may enable; a non-NULL one is private to that tenant.
+model SourceConnector {
+  id         String            @id @default(uuid(7)) @map("connector_id")
+  companyId  String?           @map("company_id")
+  name       String            @db.VarChar(150)
+  provider   ConnectorProvider
+  status     ConnectorStatus   @default(ACTIVE)
+  /// Endpoint, auth reference and rate-limit settings. Secrets are stored by
+  /// reference, never inline (BRD 11, Security).
+  config     Json              @default("{}") @map("config_json")
+  /// FR-DD-06 / BRD 10 — a failing source must never lead to invented data.
+  lastErrorAt      DateTime?   @map("last_error_at")
+  lastErrorMessage String?     @map("last_error_message") @db.Text
+  createdAt  DateTime          @default(now()) @map("created_at")
+  updatedAt  DateTime          @updatedAt @map("updated_at")
+
+  company         Company?         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  campaignSources CampaignSource[]
+  sourceRuns      SourceRun[]
+
+  @@unique([companyId, name])
+  @@index([status])
+  @@map("source_connectors")
+}
+
+/// Which connectors a given campaign is allowed to search (ERD N:M).
+model CampaignSource {
+  id          String  @id @default(uuid(7)) @map("campaign_source_id")
+  campaignId  String  @map("campaign_id")
+  connectorId String  @map("connector_id")
+  enabled     Boolean @default(true)
+
+  campaign  Campaign        @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  connector SourceConnector @relation(fields: [connectorId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, connectorId])
+  @@map("campaign_sources")
+}
+
+// ===========================================================================
+// 3. Lead Data (ERD group 3)
+// ===========================================================================
+
+/// The canonical identity of a business inside one tenant. The same company can
+/// appear in many campaigns (FR-CA-06 / BR-03); `canonical_key` is the
+/// normalised key (domain, else slugified name + location) that makes that
+/// re-identification deterministic and duplicates mergeable (BR-13).
+model Lead {
+  id           String   @id @default(uuid(7)) @map("lead_id")
+  companyId    String   @map("company_id")
+  companyName  String   @map("company_name") @db.VarChar(300)
+  website      String?  @db.VarChar(500)
+  industry     String?  @db.VarChar(150)
+  size         String?  @db.VarChar(60)
+  location     String?  @db.VarChar(200)
+  description  String?  @db.Text
+  canonicalKey String   @map("canonical_key") @db.VarChar(300)
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  company       Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  contacts      LeadContact[]
+  campaignLeads CampaignLead[]
+
+  @@unique([companyId, canonicalKey])
+  @@index([companyId, industry])
+  @@index([companyId, location])
+  @@map("leads")
+}
+
+/// BRD 7.11 / 18 — a lead *in the context of one campaign*. This is where the
+/// score, the AI status, the verification status and the sales state live, so
+/// the same business can score differently in two campaigns.
+model CampaignLead {
+  id                  String              @id @default(uuid(7)) @map("campaign_lead_id")
+  campaignId          String              @map("campaign_id")
+  leadId              String              @map("lead_id")
+  generationJobId     String?             @map("generation_job_id")
+  /// 0–100. Computed by the system; sales users may never edit it (BR-02).
+  score               Int?
+  qualificationStatus QualificationStatus @default(REVIEW) @map("qualification_status")
+  verificationStatus  VerificationStatus  @default(NEEDS_REVIEW) @map("verification_status")
+  currentSalesState   SalesState          @default(NEW) @map("current_sales_state")
+  /// A short, service-specific summary of what this business may need.
+  potentialNeed       String?             @map("potential_need") @db.Text
+
+  // --- Explainability (AC-07, BRD 7.6) — beyond the ERD -------------------
+  /// Per-factor breakdown: { customerFit, evidenceOfNeed, campaignLocationFit,
+  /// verificationQuality, contactability, informationFreshness } with the raw
+  /// value, the weight applied and the weighted contribution.
+  scoreComponents     Json?               @map("score_components_json")
+  /// "Why this Lead" — the short human explanation shown in the UI.
+  whyThisLead         String?             @map("why_this_lead") @db.Text
+  strongSignals       Json                @default("[]") @map("strong_signals_json")
+  weakSignals         Json                @default("[]") @map("weak_signals_json")
+  /// Which accepted learning rules influenced this lead (BRD 11, Explainability).
+  appliedRuleIds      Json                @default("[]") @map("applied_rule_ids_json")
+
+  pipelineStage       GenerationStage     @default(QUEUED) @map("pipeline_stage")
+  generatedAt         DateTime            @default(now()) @map("generated_at")
+  completedAt         DateTime?           @map("completed_at")
+  lastContactedAt     DateTime?           @map("last_contacted_at")
+  createdAt           DateTime            @default(now()) @map("created_at")
+  updatedAt           DateTime            @updatedAt @map("updated_at")
+
+  campaign        Campaign         @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  lead            Lead             @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  generationJob   GenerationJob?   @relation(fields: [generationJobId], references: [id], onDelete: SetNull)
+  evidence        LeadEvidence[]
+  salesOutcomes   SalesOutcome[]
+  history         LeadHistory[]
+  learningSignals LearningSignal[]
+  aiUsageLogs     AiUsageLog[]
+
+  @@unique([campaignId, leadId])
+  @@index([campaignId, score(sort: Desc)])
+  @@index([campaignId, qualificationStatus])
+  @@index([campaignId, currentSalesState])
+  @@index([leadId])
+  @@map("campaign_leads")
+}
+
+/// BRD 7.5 / FR-VF-02 — every important claim keeps its source, reference URL,
+/// source date and confidence. Nothing may be presented as verified without a
+/// row here (BR-06), and nothing may be invented to fill a gap (BR-05).
+model LeadEvidence {
+  id             String    @id @default(uuid(7)) @map("evidence_id")
+  campaignLeadId String    @map("campaign_lead_id")
+  sourceRunId    String?   @map("source_run_id")
+  claim          String    @db.Text
+  sourceUrl      String?   @map("source_url") @db.VarChar(1000)
+  sourceName     String?   @map("source_name") @db.VarChar(200)
+  evidenceDate   DateTime? @map("evidence_date")
+  /// 0.0–1.0. Lowered when a source was unavailable rather than contradicted.
+  confidence     Float     @default(0.5)
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  campaignLead CampaignLead @relation(fields: [campaignLeadId], references: [id], onDelete: Cascade)
+  sourceRun    SourceRun?   @relation(fields: [sourceRunId], references: [id], onDelete: SetNull)
+
+  @@index([campaignLeadId])
+  @@map("lead_evidence")
+}
+
+/// BRD 7.5 — public business contact channels, attached to the canonical lead
+/// so they carry across campaigns. A missing decision maker never disqualifies
+/// a lead on its own (BR-04, FR-VF-05).
+model LeadContact {
+  id              String                    @id @default(uuid(7)) @map("contact_id")
+  leadId          String                    @map("lead_id")
+  name            String?                   @db.VarChar(200)
+  role            String?                   @db.VarChar(200)
+  businessEmail   String?                   @map("business_email") @db.VarChar(320)
+  businessPhone   String?                   @map("business_phone") @db.VarChar(60)
+  profileUrl      String?                   @map("profile_url") @db.VarChar(1000)
+  verifiedStatus  ContactVerificationStatus @default(UNVERIFIED) @map("verified_status")
+  /// Drives the Decision Maker Found Rate KPI (BRD 7.14 / 15).
+  isDecisionMaker Boolean                   @default(false) @map("is_decision_maker")
+  sourceUrl       String?                   @map("source_url") @db.VarChar(1000)
+  createdAt       DateTime                  @default(now()) @map("created_at")
+  updatedAt       DateTime                  @updatedAt @map("updated_at")
+
+  lead Lead @relation(fields: [leadId], references: [id], onDelete: Cascade)
+
+  @@index([leadId, isDecisionMaker])
+  @@map("lead_contacts")
+}
+
+/// BRD 7.11 — the append-only timeline of everything that happened to a lead,
+/// across generation, contact, outcomes and follow-ups.
+model LeadHistory {
+  id             String        @id @default(uuid(7)) @map("history_id")
+  campaignLeadId String        @map("campaign_lead_id")
+  userId         String?       @map("user_id")
+  eventType      LeadEventType @map("event_type")
+  eventData      Json          @default("{}") @map("event_data_json")
+  createdAt      DateTime      @default(now()) @map("created_at")
+
+  campaignLead CampaignLead @relation(fields: [campaignLeadId], references: [id], onDelete: Cascade)
+  user         User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([campaignLeadId, createdAt])
+  @@map("lead_history")
+}
+
+// ===========================================================================
+// 3b. Generation jobs — beyond the ERD, required by BRD 7.8 (FR-GN-01..06)
+// ===========================================================================
+
+/// One press of "Generate Leads" (BR-12). Generation is asynchronous and
+/// progressive: stages, X/Y ready counts and an ETA are exposed while it runs
+/// (FR-GN-02/03/04), and an interrupted job keeps its completed leads so a
+/// retry only covers what is missing (FR-GN-06, AC-16).
+model GenerationJob {
+  id                String              @id @default(uuid(7)) @map("job_id")
+  companyId         String              @map("company_id")
+  campaignId        String              @map("campaign_id")
+  status            GenerationJobStatus @default(QUEUED)
+  stage             GenerationStage     @default(QUEUED)
+  qualityMode       QualityMode         @map("quality_mode")
+  requestedLeads    Int                 @map("requested_leads")
+  /// X in the "X/Y Leads Ready" indicator.
+  completedLeads    Int                 @default(0) @map("completed_leads")
+  discoveredLeads   Int                 @default(0) @map("discovered_leads")
+  failedLeads       Int                 @default(0) @map("failed_leads")
+  qualifiedLeads    Int                 @default(0) @map("qualified_leads")
+  /// Per-stage counters shown in the progress panel.
+  stageProgress     Json                @default("{}") @map("stage_progress_json")
+
+  estimatedCost     Decimal?            @map("estimated_cost") @db.Decimal(12, 4)
+  actualCost        Decimal             @default(0) @map("actual_cost") @db.Decimal(12, 6)
+  estimatedSeconds  Int?                @map("estimated_seconds")
+
+  /// Feeds the First Lead Time metric (BRD 15).
+  firstLeadReadyAt  DateTime?           @map("first_lead_ready_at")
+  startedAt         DateTime?           @map("started_at")
+  completedAt       DateTime?           @map("completed_at")
+  cancelledAt       DateTime?           @map("cancelled_at")
+  /// Set when a run stopped short — the message explains the external cause
+  /// rather than hiding it (BRD 10).
+  errorMessage      String?             @map("error_message") @db.Text
+  attempt           Int                 @default(1)
+  /// Guards against a double-submitted Generate press creating two jobs.
+  idempotencyKey    String?             @unique @map("idempotency_key") @db.VarChar(120)
+  createdAt         DateTime            @default(now()) @map("created_at")
+  updatedAt         DateTime            @updatedAt @map("updated_at")
+
+  company       Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  campaign      Campaign       @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  campaignLeads CampaignLead[]
+  sourceRuns    SourceRun[]
+
+  @@index([companyId, status])
+  @@index([campaignId, createdAt])
+  @@map("generation_jobs")
+}
+
+/// BRD 17 — a Source Run must stay auditable: which connector was queried, with
+/// what, what came back, and whether it failed or was throttled (BRD 10).
+model SourceRun {
+  id             String          @id @default(uuid(7)) @map("source_run_id")
+  jobId          String          @map("job_id")
+  connectorId    String          @map("connector_id")
+  status         SourceRunStatus @default(RUNNING)
+  stage          GenerationStage @default(DISCOVERY)
+  /// The query or request actually issued, for reproducibility.
+  requestPayload Json            @default("{}") @map("request_payload_json")
+  resultCount    Int             @default(0) @map("result_count")
+  errorMessage   String?         @map("error_message") @db.Text
+  startedAt      DateTime        @default(now()) @map("started_at")
+  completedAt    DateTime?       @map("completed_at")
+  durationMs     Int?            @map("duration_ms")
+
+  job       GenerationJob   @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  connector SourceConnector @relation(fields: [connectorId], references: [id], onDelete: Restrict)
+  evidence  LeadEvidence[]
+
+  @@index([jobId, status])
+  @@index([connectorId, startedAt])
+  @@map("source_runs")
+}
+
+// ===========================================================================
+// 4. Sales & Learning (ERD group 4)
+// ===========================================================================
+
+/// BRD 7.11 — what the sales user reports after contacting a lead. The raw note
+/// is kept verbatim and separately from any AI classification (BRD 12).
+model SalesOutcome {
+  id             String      @id @default(uuid(7)) @map("outcome_id")
+  campaignLeadId String      @map("campaign_lead_id")
+  userId         String      @map("user_id")
+  outcomeType    OutcomeType @map("outcome_type")
+  reasonCode     ReasonCode? @map("reason_code")
+  /// Written by the user, stored exactly as typed — never rewritten (BR-07).
+  freeTextNote   String?     @map("free_text_note") @db.Text
+  /// Only meaningful for FOLLOW_UP; NO_ANSWER never implies LOST (BR-08).
+  followUpAt     DateTime?   @map("follow_up_at")
+  createdAt      DateTime    @default(now()) @map("created_at")
+  updatedAt      DateTime    @updatedAt @map("updated_at")
+
+  campaignLead    CampaignLead     @relation(fields: [campaignLeadId], references: [id], onDelete: Cascade)
+  user            User             @relation(fields: [userId], references: [id], onDelete: Restrict)
+  feedbackSession FeedbackSession?
+
+  @@index([campaignLeadId, createdAt])
+  @@index([userId, createdAt])
+  @@index([outcomeType])
+  @@map("sales_outcomes")
+}
+
+/// BRD 7.12 — one adaptive questioning session per outcome. The agent asks 2–3
+/// questions on average and never more than 5 by default (BR-09), stopping as
+/// soon as it has enough to explain the outcome.
+model FeedbackSession {
+  id            String                @id @default(uuid(7)) @map("session_id")
+  outcomeId     String                @unique @map("outcome_id")
+  userId        String                @map("user_id")
+  status        FeedbackSessionStatus @default(PENDING)
+  /// The agent's structured read of the conversation: root cause, confidence,
+  /// and which signals it intends to emit.
+  aiSummary     Json?                 @map("ai_summary_json")
+  questionCount Int                   @default(0) @map("question_count")
+  maxQuestions  Int                   @default(5) @map("max_questions")
+  startedAt     DateTime              @default(now()) @map("started_at")
+  completedAt   DateTime?             @map("completed_at")
+
+  outcome SalesOutcome     @relation(fields: [outcomeId], references: [id], onDelete: Cascade)
+  user    User             @relation(fields: [userId], references: [id], onDelete: Restrict)
+  answers FeedbackAnswer[]
+
+  @@index([userId, status])
+  @@map("feedback_sessions")
+}
+
+/// One question/answer pair inside a feedback session. `answer_text` holds what
+/// the user actually wrote; `structured_value_json` holds the machine-readable
+/// interpretation, kept apart for auditability (BRD 12).
+model FeedbackAnswer {
+  id              String               @id @default(uuid(7)) @map("answer_id")
+  sessionId       String               @map("session_id")
+  questionText    String               @map("question_text") @db.Text
+  questionType    FeedbackQuestionType @map("question_type")
+  /// Offered choices, when the question was not free text.
+  questionOptions Json                 @default("[]") @map("question_options_json")
+  answerText      String?              @map("answer_text") @db.Text
+  structuredValue Json?                @map("structured_value_json")
+  sequenceNo      Int                  @map("sequence_no")
+  answeredAt      DateTime?            @map("answered_at")
+  createdAt       DateTime             @default(now()) @map("created_at")
+
+  session FeedbackSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, sequenceNo])
+  @@map("feedback_answers")
+}
+
+/// BRD 7.13 — a single structured observation derived from one real outcome.
+/// One signal is never a rule (BR-10); it only counts towards a pattern.
+model LearningSignal {
+  id             String             @id @default(uuid(7)) @map("signal_id")
+  companyId      String             @map("company_id")
+  campaignLeadId String?            @map("campaign_lead_id")
+  insightId      String?            @map("insight_id")
+  signalType     LearningSignalType @map("signal_type")
+  /// What the signal is about, e.g. "industry:retail" or "size:1-10".
+  subject        String             @db.VarChar(300)
+  /// The observation itself plus the raw note it came from.
+  value          Json               @default("{}") @map("value_json")
+  /// 0.0-1.0, as assessed when the signal was extracted.
+  confidence     Float              @default(0.5)
+  createdAt      DateTime           @default(now()) @map("created_at")
+
+  company      Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  campaignLead CampaignLead?    @relation(fields: [campaignLeadId], references: [id], onDelete: SetNull)
+  insight      LearningInsight? @relation(fields: [insightId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, signalType, subject])
+  @@index([companyId, createdAt])
+  @@map("learning_signals")
+}
+
+/// BRD 7.13 — repeated signals aggregated into a pattern. A pattern only
+/// affects future search or scoring after an Admin accepts it (BR-11), and
+/// accepting one never rewrites historical scores.
+model LearningInsight {
+  id               String          @id @default(uuid(7)) @map("insight_id")
+  companyId        String          @map("company_id")
+  /// Optional narrowing: BRD 7.13 allows learning to be scoped per service.
+  serviceId        String?         @map("service_id")
+  /// Stable identity of the pattern, e.g. "wrong_fit:industry:retail".
+  patternKey       String          @map("pattern_key") @db.VarChar(300)
+  summary          String          @db.Text
+  stage            PatternStage    @default(NEW_SIGNAL)
+  confidenceLevel  ConfidenceLevel @default(LOW) @map("confidence_level")
+  status           InsightStatus   @default(NEW)
+  /// How many signals back this pattern - the sample size behind the advice.
+  signalCount      Int             @default(0) @map("signal_count")
+  /// The concrete effect once accepted: { action, dimension, value, weightDelta }.
+  proposedRule     Json?           @map("proposed_rule_json")
+  acceptedByUserId String?         @map("accepted_by_user_id")
+  decidedAt        DateTime?       @map("decided_at")
+  createdAt        DateTime        @default(now()) @map("created_at")
+  updatedAt        DateTime        @updatedAt @map("updated_at")
+
+  company    Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  service    Service?         @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+  acceptedBy User?            @relation("InsightAcceptedBy", fields: [acceptedByUserId], references: [id], onDelete: SetNull)
+  signals    LearningSignal[]
+
+  @@unique([companyId, patternKey])
+  @@index([companyId, status])
+  @@map("learning_insights")
+}
+
+/// BRD 7.15 — cost telemetry. Tokens, search/tool calls and provider charges are
+/// recorded as separate components so spend can be reconciled with real billing
+/// and attributed per campaign, per lead and per operation.
+model AiUsageLog {
+  id             String          @id @default(uuid(7)) @map("usage_id")
+  companyId      String          @map("company_id")
+  campaignId     String?         @map("campaign_id")
+  campaignLeadId String?         @map("campaign_lead_id")
+  jobId          String?         @map("job_id")
+  operationType  AiOperationType @map("operation_type")
+  provider       String          @default("mock") @db.VarChar(40)
+  model          String?         @db.VarChar(120)
+  inputTokens    Int             @default(0) @map("input_tokens")
+  outputTokens   Int             @default(0) @map("output_tokens")
+  searchCalls    Int             @default(0) @map("search_calls")
+  tokenCost      Decimal         @default(0) @map("token_cost") @db.Decimal(12, 6)
+  searchCost     Decimal         @default(0) @map("search_cost") @db.Decimal(12, 6)
+  totalCost      Decimal         @default(0) @map("total_cost") @db.Decimal(12, 6)
+  durationMs     Int?            @map("duration_ms")
+  createdAt      DateTime        @default(now()) @map("created_at")
+
+  company      Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  campaign     Campaign?     @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  campaignLead CampaignLead? @relation(fields: [campaignLeadId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, createdAt])
+  @@index([campaignId])
+  @@index([companyId, operationType])
+  @@map("ai_usage_logs")
+}

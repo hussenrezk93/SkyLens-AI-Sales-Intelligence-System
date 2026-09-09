@@ -59,6 +59,21 @@ describe('HTTP foundation', () => {
     assert.equal(response.body.error.code, 'VALIDATION_FAILED');
   });
 
+  test('readiness reports 503 while the database is unreachable', async () => {
+    // The test environment intentionally has no DATABASE_URL, so /ready must
+    // fail loudly with UPSTREAM_UNAVAILABLE rather than claim to be healthy.
+    const response = await client.get(`${env.API_PREFIX}/ready`);
+
+    assert.equal(response.status, 503);
+    assert.equal(response.body.error.code, 'UPSTREAM_UNAVAILABLE');
+  });
+
+  test('liveness stays green even when the database is down', async () => {
+    const response = await client.get(`${env.API_PREFIX}/health`);
+    assert.equal(response.status, 200);
+    assert.equal(response.body.data.status, 'ok');
+  });
+
   test('the x-powered-by header is not disclosed', async () => {
     const response = await client.get(`${env.API_PREFIX}/health`);
     assert.equal(response.headers.get('x-powered-by'), null);
