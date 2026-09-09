@@ -11,7 +11,7 @@
     "dev:server": "node --watch --env-file-if-exists=.env --import tsx server/src/index.ts",
     "dev:client": "vite",
     "build": "npm run build:server && npm run build:client",
-    "build:server": "prisma generate && tsc -p tsconfig.json",
+    "build:server": "prisma generate && tsc -p tsconfig.build.json",
     "build:client": "vite build",
     "start": "node --env-file-if-exists=.env server/dist/index.js",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.tools.json",

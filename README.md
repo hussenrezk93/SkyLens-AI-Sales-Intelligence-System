@@ -102,16 +102,25 @@ connection is down.
 |---|---|
 | `npm run dev` | API and web dev servers together |
 | `npm run dev:server` | API only, with watch-reload |
-| `npm run typecheck` | TypeScript across the server, the seed and the Prisma config |
+| `npm run dev:client` | Vite dev server only |
+| `npm run typecheck` | TypeScript across the server, the tests, the seed and the Prisma config |
 | `npm test` | Backend test suite (`node:test`) — needs a live database |
-| `npm run build` | Compile the API and build the web bundle |
+| `npm run test:watch` | The same suite, re-running on change |
+| `npm run build` | `build:server` then `build:client` |
+| `npm run build:server` | Regenerate the Prisma client and compile the API to `server/dist` |
+| `npm run build:client` | Build the web bundle into `dist` |
 | `npm start` | Run the compiled API (also serves `dist/` when present) |
 | `npm run db:migrate` | Create and apply a migration during development |
 | `npm run db:deploy` | Apply pending migrations (CI / production) |
+| `npm run db:push` | Push the schema without a migration (throwaway databases only) |
 | `npm run db:seed` | Load the demo tenant |
 | `npm run db:studio` | Browse the data in Prisma Studio |
 | `npm run db:reset` | Drop, re-migrate and re-seed |
 | `npm run prisma:generate` | Regenerate the client after a schema change |
+
+`tsconfig.json` covers everything for type checking and the editor;
+`tsconfig.build.json` is the same minus the test files, so no test code is emitted into
+the deployable output.
 
 The generated Prisma client lands in `server/src/generated/prisma` and is **not**
 committed — run `npm run prisma:generate` after cloning (`npm run build:server` does it
@@ -326,6 +335,7 @@ server/src/
   modules/<feature>/     Feature routers, services, schemas and tests
   generated/prisma/      Generated client (git-ignored)
   testing/               Test helpers
+  types/                 Express request augmentations
 prisma/                  Schema, migrations and seed
 src/                     React frontend (owned by the frontend developer)
 ```

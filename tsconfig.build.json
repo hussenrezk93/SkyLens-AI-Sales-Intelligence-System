@@ -1,0 +1,15 @@
+{
+  // Production build. `tsconfig.json` deliberately includes the test files so
+  // that `npm run typecheck` and the editor cover them; this config drops them
+  // from the emitted output, because test suites and their helpers have no
+  // business shipping in a deployable artifact.
+  "extends": "./tsconfig.json",
+  "exclude": [
+    "node_modules",
+    "server/dist",
+    "dist",
+    "src",
+    "server/src/**/*.test.ts",
+    "server/src/testing/**"
+  ]
+}
