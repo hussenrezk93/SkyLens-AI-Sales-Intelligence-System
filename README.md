@@ -68,17 +68,26 @@ names are the ERD's snake_case, mapped to camelCase in application code.
 
 ### First-time setup
 
+The application connects as a dedicated, non-superuser role rather than as `postgres`,
+so a compromised API key cannot administer the cluster.
+
 ```powershell
-# 1. Create the database (once)
-& "$env:ProgramFiles\PostgreSQL\18\bin\createdb.exe" -U postgres skylens_sales
+$bin = "$env:ProgramFiles\PostgreSQL\18\bin"
+
+# 1. Create the role and its database (once, as a superuser)
+& "$bin\psql.exe" -U postgres -c "CREATE ROLE skylens LOGIN PASSWORD 'choose-a-strong-one'"
+& "$bin\psql.exe" -U postgres -c "CREATE DATABASE skylens_sales OWNER skylens ENCODING 'UTF8'"
 
 # 2. Point .env at it
-#    DATABASE_URL=postgresql://postgres:PASSWORD@127.0.0.1:5432/skylens_sales?schema=public
+#    DATABASE_URL=postgresql://skylens:PASSWORD@127.0.0.1:5432/skylens_sales?schema=public
 
 # 3. Apply the schema and load demo data
 npm.cmd run db:deploy
 npm.cmd run db:seed
 ```
+
+Verify with `curl http://127.0.0.1:3001/api/v1/ready` — it reports database latency and
+returns 503 if the connection is down.
 
 Seeded sign-ins: `admin@skylens.local` / `Admin!2345` and `sales@skylens.local` / `Sales!2345`.
 
