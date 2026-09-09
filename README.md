@@ -153,6 +153,30 @@ Error codes are stable strings (`VALIDATION_FAILED`, `UNAUTHENTICATED`, `FORBIDD
 on message text. Every response carries an `x-request-id` header; send it back in bug
 reports to find the matching server logs.
 
+## AI provider
+
+BRD section 12 requires the provider and model to stay configurable, so nothing above
+`server/src/ai/providers/` knows which vendor is in play. `AI_PROVIDER` selects one:
+
+| Value | Behaviour |
+|---|---|
+| `mock` (default) | Deterministic simulated answers derived from the request's own input. No key, no network, no cost. Every result is flagged `simulated: true`. |
+| `anthropic` | Official Anthropic SDK. Defaults to `claude-opus-5` (reasoning) and `claude-haiku-4-5` (fast). |
+| `openai` | Official OpenAI SDK. Defaults to `gpt-4.1` and `gpt-4.1-mini`. |
+
+The mock is not a stub — each operation has a handler that produces a plausible,
+schema-valid answer, which is what lets the pipeline be built and tested before a key
+exists. It still obeys BR-05: it never invents a company, contact or piece of evidence.
+
+Every AI call goes through `runAi()`, which writes an `ai_usage_logs` row with input
+tokens, output tokens, search calls and cost as separate components, and increments the
+tenant's monthly spend (BRD 7.15).
+
+**Pricing.** Anthropic list prices ship in `server/src/ai/pricing.ts`. OpenAI prices do
+not: a guessed rate would silently corrupt spend tracking and budget enforcement, so a
+model with no known rate records **zero** cost and logs a warning. Set real rates with
+`AI_PRICING_JSON` before running OpenAI in production.
+
 ## Security
 
 - Passwords are hashed with scrypt (memory-hard, from Node's `crypto`), never stored
@@ -194,6 +218,42 @@ id are checked with `assertTenantOwned`. A cross-tenant reference answers **404,
 | `GET` | `/api/v1/auth/me` | Bearer | Current user, company and permissions |
 | `PATCH` | `/api/v1/auth/me` | Bearer | Update own name or language |
 | `POST` | `/api/v1/auth/change-password` | Bearer | Change password; ends all other sessions |
+
+### Company, Brain and services
+
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| `GET` | `/api/v1/company` | `company:view` | Company profile and counts |
+| `PATCH` | `/api/v1/company` | `company:edit` | Update name, industry, website, language |
+| `GET` | `/api/v1/company/readiness` | `company:view` | Whether a campaign can be started yet (AC-01) |
+| `GET` | `/api/v1/company/brain` | `brain:view` | The Company Brain |
+| `PUT` | `/api/v1/company/brain` | `brain:edit` | Create or fully replace it |
+| `PATCH` | `/api/v1/company/brain` | `brain:edit` | Replace only the named sections |
+| `POST` | `/api/v1/company/brain/structure` | `brain:edit` | Derive the structured profile, ICP and search context |
+| `GET` | `/api/v1/services` | `service:view` | List services (`?includeInactive=true` for retired ones) |
+| `GET` | `/api/v1/services/:serviceId` | `service:view` | One service |
+| `POST` | `/api/v1/services` | `service:manage` | Create a service |
+| `PATCH` | `/api/v1/services/:serviceId` | `service:manage` | Update a service |
+| `DELETE` | `/api/v1/services/:serviceId` | `service:manage` | Retire a service (deactivates, never deletes) |
+
+The Brain response separates what the user typed from what the AI derived:
+
+```json
+{
+  "data": {
+    "profile": { "name": "...", "description": "..." },
+    "icp": { "industries": ["..."], "locations": ["..."] },
+    "inScopeRules": [...], "outScopeRules": [...], "salesKnowledge": {...},
+    "structured": { "profile": {...}, "icp": {...}, "generatedAt": "...", "model": "...", "simulated": true },
+    "isStructured": true
+  }
+}
+```
+
+FR-CB-05 is the reason for the split: structuring writes only to `structured`, so
+re-running it can never lose the user's own input. Services are **retired, not deleted** —
+campaigns hold a required reference to the service they targeted, and BR-03 relies on
+that history staying readable.
 
 ### Users (Admin only)
 
@@ -244,7 +304,7 @@ score-editing permission — BR-02 forbids manual score changes for everyone.
 - [x] **Part 1 — Foundation**: TypeScript, config, errors, logging, validation, health, tests
 - [x] **Part 2 — Database**: 22 tables, 24 enums, migration and seed
 - [x] **Part 3 — Auth & tenant isolation**: JWT sessions, refresh rotation, permissions
-- [ ] Part 4 — Company Brain & services
+- [x] **Part 4 — Company Brain & services**: AI provider layer, brain CRUD, AI structuring
 - [ ] Part 5 — Campaigns, budget & cost estimation
 - [ ] Part 6 — Lead generation pipeline
 - [ ] Part 7 — Lead list, details & sales copilot

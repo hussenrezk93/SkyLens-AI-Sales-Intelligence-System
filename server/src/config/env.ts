@@ -48,8 +48,18 @@ const schema = z.object({
 
   // --- AI provider (BRD 12: provider + model must be configurable) ---------
   AI_PROVIDER: z.enum(['openai', 'anthropic', 'mock']).default('mock'),
-  AI_MODEL_FAST: z.string().default('gpt-4.1-mini'),
-  AI_MODEL_REASONING: z.string().default('gpt-4.1'),
+  /**
+   * Leave unset to take the provider's documented default (see
+   * `ai/provider.ts`). Set explicitly to pin a model.
+   */
+  AI_MODEL_FAST: z.string().optional(),
+  AI_MODEL_REASONING: z.string().optional(),
+  AI_MAX_OUTPUT_TOKENS: z.coerce.number().int().positive().default(8_000),
+  AI_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
+  /** USD per search/tool call, recorded separately from tokens (BRD 7.15). */
+  AI_SEARCH_CALL_COST: z.coerce.number().nonnegative().default(0),
+  /** JSON map of model id to { input, output } USD per million tokens. */
+  AI_PRICING_JSON: z.string().optional(),
   OPENAI_API_KEY: z.string().optional(),
   ANTHROPIC_API_KEY: z.string().optional(),
 });
