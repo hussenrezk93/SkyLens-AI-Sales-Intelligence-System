@@ -70,7 +70,7 @@ names are the ERD's snake_case, mapped to camelCase in application code.
 
 ```powershell
 # 1. Create the database (once)
-& "C:\Program Files\PostgreSQL8in\createdb.exe" -U postgres skylens_sales
+& "$env:ProgramFiles\PostgreSQL\18\bin\createdb.exe" -U postgres skylens_sales
 
 # 2. Point .env at it
 #    DATABASE_URL=postgresql://postgres:PASSWORD@127.0.0.1:5432/skylens_sales?schema=public
