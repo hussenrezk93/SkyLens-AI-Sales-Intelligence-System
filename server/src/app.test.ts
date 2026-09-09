@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test, { after, before, describe } from 'node:test';
 import { createApp } from './app.js';
 import { env } from './config/env.js';
+import { disconnectDatabase } from './db/prisma.js';
 import { startTestServer, type TestClient } from './testing/http-client.js';
 
 describe('HTTP foundation', () => {
@@ -13,6 +14,7 @@ describe('HTTP foundation', () => {
 
   after(async () => {
     await client.close();
+    await disconnectDatabase();
   });
 
   test('health endpoint reports ok inside the response envelope', async () => {
@@ -59,19 +61,13 @@ describe('HTTP foundation', () => {
     assert.equal(response.body.error.code, 'VALIDATION_FAILED');
   });
 
-  test('readiness reports 503 while the database is unreachable', async () => {
-    // The test environment intentionally has no DATABASE_URL, so /ready must
-    // fail loudly with UPSTREAM_UNAVAILABLE rather than claim to be healthy.
+  test('readiness confirms the database is reachable and reports its latency', async () => {
     const response = await client.get(`${env.API_PREFIX}/ready`);
 
-    assert.equal(response.status, 503);
-    assert.equal(response.body.error.code, 'UPSTREAM_UNAVAILABLE');
-  });
-
-  test('liveness stays green even when the database is down', async () => {
-    const response = await client.get(`${env.API_PREFIX}/health`);
-    assert.equal(response.status, 200);
-    assert.equal(response.body.data.status, 'ok');
+    assert.equal(response.status, 200, `expected a reachable database: ${JSON.stringify(response.body)}`);
+    assert.equal(response.body.data.status, 'ready');
+    assert.equal(response.body.data.checks.database.ok, true);
+    assert.ok(typeof response.body.data.checks.database.latencyMs === 'number');
   });
 
   test('the x-powered-by header is not disclosed', async () => {

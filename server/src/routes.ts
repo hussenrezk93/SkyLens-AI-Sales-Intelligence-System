@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { healthRouter } from './modules/health/health.routes.js';
+import { authRouter } from './modules/auth/auth.routes.js';
 
 /**
  * Versioned API surface. Every feature module mounts its own router here so the
@@ -8,3 +9,4 @@ import { healthRouter } from './modules/health/health.routes.js';
 export const apiRouter: Router = Router();
 
 apiRouter.use(healthRouter);
+apiRouter.use(authRouter);

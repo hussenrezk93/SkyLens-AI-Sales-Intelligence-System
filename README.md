@@ -153,19 +153,99 @@ Error codes are stable strings (`VALIDATION_FAILED`, `UNAUTHENTICATED`, `FORBIDD
 on message text. Every response carries an `x-request-id` header; send it back in bug
 reports to find the matching server logs.
 
+## Security
+
+- Passwords are hashed with scrypt (memory-hard, from Node's `crypto`), never stored
+  or logged in the clear.
+- Access tokens are 15-minute HS256 JWTs carrying the tenant and role, so an ordinary
+  request needs no database round-trip to be authorised.
+- Refresh tokens are 48 random bytes stored only as a SHA-256 digest, and they rotate
+  on every use. Presenting a spent token revokes every session for that user.
+- Unknown email and wrong password return the identical error after the identical
+  amount of CPU work, so login cannot be used to enumerate accounts.
+- Login and password-change are rate limited per IP and email.
+- Deactivating or demoting a user revokes their sessions immediately.
+- A tenant can never be left without an active admin.
+
+### Tenant isolation
+
+Tenant-owned queries take their filter from `tenantScope(request)`, and rows fetched by
+id are checked with `assertTenantOwned`. A cross-tenant reference answers **404, not
+403** — confirming that an id exists but belongs to someone else is itself a leak.
+`server/src/modules/auth/auth.test.ts` proves this with two real tenants (AC-18).
+
 ## Endpoints
 
 | Method | Path | Description |
 |---|---|---|
-| `GET` | `/api/v1/health` | Liveness — process is up (never touches the database) |
-| `GET` | `/api/v1/ready` | Readiness — verifies the database is reachable |
-| `GET` | `/api/status` | Unversioned alias kept for the scaffold UI |
+### Health
+
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| `GET` | `/api/v1/health` | - | Liveness: process is up (never touches the database) |
+| `GET` | `/api/v1/ready` | - | Readiness: verifies the database is reachable |
+| `GET` | `/api/status` | - | Unversioned alias kept for the scaffold UI |
+
+### Authentication
+
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| `POST` | `/api/v1/auth/login` | - | Sign in; returns the user and a token pair |
+| `POST` | `/api/v1/auth/refresh` | - | Rotate the token pair |
+| `POST` | `/api/v1/auth/logout` | Bearer | Revoke the presented token, or all with `allDevices` |
+| `GET` | `/api/v1/auth/me` | Bearer | Current user, company and permissions |
+| `PATCH` | `/api/v1/auth/me` | Bearer | Update own name or language |
+| `POST` | `/api/v1/auth/change-password` | Bearer | Change password; ends all other sessions |
+
+### Users (Admin only)
+
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| `GET` | `/api/v1/users` | `user:manage` | List users in the caller's tenant |
+| `POST` | `/api/v1/users` | `user:manage` | Create a user |
+| `PATCH` | `/api/v1/users/:userId` | `user:manage` | Change name, role, language or active state |
+
+#### Using a session
+
+`POST /auth/login` returns:
+
+```json
+{
+  "data": {
+    "user": { "id": "...", "name": "...", "email": "...", "role": "ADMIN",
+              "companyId": "...", "company": { "id": "...", "name": "..." },
+              "permissions": ["campaign:create", "user:manage", "..."] },
+    "tokens": { "accessToken": "<jwt>", "expiresIn": 900, "expiresAt": "...",
+                "refreshToken": "<opaque>", "refreshExpiresAt": "...", "tokenType": "Bearer" }
+  }
+}
+```
+
+Send the access token as `Authorization: Bearer <accessToken>`. It lives 15 minutes;
+when a call returns 401 with `UNAUTHENTICATED`, call `/auth/refresh` with the refresh
+token and retry. Refresh tokens rotate on every use — **store the new one and discard
+the old**, because presenting a spent token is treated as a leak and revokes every
+session for that user.
+
+`user.permissions` is the authoritative list for hiding actions in the UI. Do not infer
+capability from `role`; check the permission string. Note that no role holds a
+score-editing permission — BR-02 forbids manual score changes for everyone.
+
+| Permission | Admin | Sales |
+|---|---|---|
+| `company:view`, `brain:view`, `service:view` | yes | yes |
+| `campaign:view/create/edit`, `leads:generate`, `lead:view/print` | yes | yes |
+| `outcome:record`, `feedback:answer`, `learning:view`, `dashboard:view` | yes | yes |
+| `budget:view-summary` | yes | yes |
+| `company:edit`, `brain:edit`, `service:manage` | yes | no |
+| `budget:view-full`, `budget:manage` | yes | no |
+| `learning:decide`, `user:manage`, `connector:manage` | yes | no |
 
 ## Build progress
 
 - [x] **Part 1 — Foundation**: TypeScript, config, errors, logging, validation, health, tests
 - [x] **Part 2 — Database**: 22 tables, 24 enums, migration and seed
-- [ ] Part 3 — Auth & tenant isolation
+- [x] **Part 3 — Auth & tenant isolation**: JWT sessions, refresh rotation, permissions
 - [ ] Part 4 — Company Brain & services
 - [ ] Part 5 — Campaigns, budget & cost estimation
 - [ ] Part 6 — Lead generation pipeline
