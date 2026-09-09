@@ -176,8 +176,6 @@ id are checked with `assertTenantOwned`. A cross-tenant reference answers **404,
 
 ## Endpoints
 
-| Method | Path | Description |
-|---|---|---|
 ### Health
 
 | Method | Path | Auth | Description |
