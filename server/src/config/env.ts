@@ -62,6 +62,10 @@ const schema = z.object({
   AI_PRICING_JSON: z.string().optional(),
   OPENAI_API_KEY: z.string().optional(),
   ANTHROPIC_API_KEY: z.string().optional(),
+
+  // --- Estimation (BRD 7.3: the default average cost must be adjustable) ---
+  /** JSON map of quality mode to { costPerLead, secondsPerLead }. */
+  ESTIMATION_DEFAULTS_JSON: z.string().optional(),
 });
 
 export type AppEnv = z.infer<typeof schema>;

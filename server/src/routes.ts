@@ -2,6 +2,8 @@ import { Router } from 'express';
 import { healthRouter } from './modules/health/health.routes.js';
 import { authRouter } from './modules/auth/auth.routes.js';
 import { brainRouter } from './modules/brain/brain.routes.js';
+import { budgetRouter } from './modules/budget/budget.routes.js';
+import { campaignRouter } from './modules/campaigns/campaign.routes.js';
 
 /**
  * Versioned API surface. Every feature module mounts its own router here so the
@@ -12,3 +14,5 @@ export const apiRouter: Router = Router();
 apiRouter.use(healthRouter);
 apiRouter.use(authRouter);
 apiRouter.use(brainRouter);
+apiRouter.use(budgetRouter);
+apiRouter.use(campaignRouter);

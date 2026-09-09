@@ -275,6 +275,83 @@ The response keeps what the user typed apart from what the AI derived:
 FR-CB-05 is the reason for the split: structuring writes only to `structured`, so
 re-running it can never overwrite the user's own input.
 
+### Campaigns
+
+| Method | Path | Permission | Description |
+|---|---|---|---|
+| `GET` | `/campaigns` | `campaign:view` | Paginated list; filter by `status`, `serviceId`, `qualityMode`, `search`, `includeArchived` |
+| `POST` | `/campaigns` | `campaign:create` | Create a campaign |
+| `GET` | `/campaigns/:campaignId` | `campaign:view` | One campaign with its enabled sources |
+| `PATCH` | `/campaigns/:campaignId` | `campaign:edit` | Edit — only before any lead has been generated |
+| `DELETE` | `/campaigns/:campaignId` | `campaign:edit` | Archive (never deletes) |
+| `GET` | `/campaigns/:campaignId/estimate` | `campaign:view` | Pre-Generate estimate and budget decision |
+| `PUT` | `/campaigns/:campaignId/sources` | `campaign:edit` | Replace the connectors this campaign searches |
+
+Nothing here starts generation — BR-12 and FR-CA-05 require an explicit Generate Leads
+press, which arrives in Part 6.
+
+A campaign becomes uneditable once it has generated its first lead: changing the
+targeting under leads that were found with different filters would make the campaign's
+own history a lie. Archiving rather than deleting keeps the previous-contact context that
+BR-03 and FR-CA-06 depend on when the same business reappears in a later campaign.
+
+`GET /campaigns/:id/estimate` is what the UI must call before showing the Generate button
+(FR-CA-04, AC-03). `?requestedLeads=` and `?qualityMode=` try a different shape without
+saving:
+
+```json
+{
+  "data": {
+    "requestedLeads": 100, "qualityMode": "BALANCED",
+    "estimatedCost": 7, "estimatedCostRange": { "low": 4.2, "high": 9.8 },
+    "estimatedSeconds": 300, "estimatedSecondsRange": { "low": 180, "high": 420 },
+    "rate": { "costPerLead": 0.07, "basis": "initial", "sampleSize": 0, "approximate": true },
+    "budget": { "allowed": true, "reason": "within-budget", "projectedSpend": 7, "remaining": 300 }
+  }
+}
+```
+
+`rate.basis` is `initial` while the figure is a configured assumption and `learned` once
+it is a rolling average of what this tenant's completed leads actually cost. AC-03
+requires that distinction to be visible, so show `approximate` in the UI rather than
+presenting a seeded guess as a measurement.
+
+### Budget
+
+| Method | Path | Permission | Description |
+|---|---|---|---|
+| `GET` | `/budget` | `budget:view-summary` | Full view for Admin, limited summary for Sales |
+| `PUT` | `/budget` | `budget:manage` | Set the monthly limit, optional hard cap and currency |
+| `GET` | `/budget/usage` | `budget:view-full` | Spend per operation, with cost components separated |
+| `GET` | `/budget/calculator` | `budget:view-summary` | Budget-to-Leads: `?monthlyBudget=&qualityMode=` |
+
+BRD 5 gives Admin the full picture and Sales "a limited summary", so `GET /budget`
+returns different shapes: Sales sees `utilisationPercent`, `status` and
+`hasRemainingBudget` but no absolute amounts.
+
+Two ceilings, because the BRD describes two things. `monthlyLimit` is the planned spend —
+BRD 7.3 says a job known to exceed the remaining monthly budget must not start.
+`hardLimit` is an optional absolute ceiling above it. A tenant with no budget row is
+unlimited and says so (`configured: false`); the product must not refuse to work because
+nobody has typed a number yet.
+
+Enforcement (BR-15) happens **before** any spend reaches the provider — a check that runs
+afterwards is an audit, not a cap. `BUDGET_EXCEEDED` (402) carries the reason,
+the estimate, what has been spent and both ceilings.
+
+### Source connectors
+
+| Method | Path | Permission | Description |
+|---|---|---|---|
+| `GET` | `/connectors` | `campaign:view` | Connectors available to this tenant |
+| `POST` | `/connectors` | `connector:manage` | Create a private connector |
+| `PATCH` | `/connectors/:connectorId` | `connector:manage` | Rename, reconfigure or change status |
+
+Each connector reports `scope`: `shared` for a platform-level source every tenant may
+enable (and none may edit), `private` for the tenant's own. A campaign created without an
+explicit `connectorIds` list searches every active connector available to it — FR-DD-02
+wants breadth by default.
+
 ### Services
 
 | Method | Path | Permission | Description |
@@ -440,8 +517,9 @@ The suite needs a live database — it creates its own tenants and fixtures and 
 them afterwards, so it never touches seeded rows. AI-dependent paths run against the mock
 provider, so no test makes a network call or costs money.
 
-40 tests currently pass, covering the HTTP foundation, authentication, cross-tenant
-isolation (AC-18), the permission matrix, the Company Brain and AI usage accounting.
+64 tests currently pass, covering the HTTP foundation, authentication, cross-tenant
+isolation (AC-18), the permission matrix, the Company Brain, AI usage accounting,
+campaign setup and budget cap enforcement (BR-15).
 
 ---
 
@@ -451,7 +529,7 @@ isolation (AC-18), the permission matrix, the Company Brain and AI usage account
 - [x] **Part 2 — Database**: 22 tables, 24 enums, migration and seed
 - [x] **Part 3 — Auth & tenant isolation**: JWT sessions, refresh rotation, permissions
 - [x] **Part 4 — Company Brain & services**: AI provider layer, brain CRUD, AI structuring
-- [ ] Part 5 — Campaigns, budget and cost estimation
+- [x] **Part 5 — Campaigns, budget and cost estimation**: campaign setup, connectors, Budget-to-Leads, cap enforcement
 - [ ] Part 6 — Lead generation pipeline (discovery → enrichment → verification → scoring)
 - [ ] Part 7 — Lead list, details and sales copilot
 - [ ] Part 8 — Outcomes and adaptive feedback
