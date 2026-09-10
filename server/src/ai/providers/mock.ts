@@ -167,9 +167,214 @@ const salesCopilot: Handler = request => {
   };
 };
 
+
+/**
+ * BRD 7.12 — a simulated Adaptive Feedback Agent.
+ *
+ * The plan genuinely varies by outcome, because that variation *is* the feature
+ * under test: an unanswered call must produce contact-quality questions and
+ * nothing about price, and Wrong Fit must end up asking what did not fit.
+ */
+const feedbackQuestions: Handler = request => {
+  const input = asRecord(request.input);
+  const outcome = asRecord(input.outcome);
+  const type = typeof outcome.type === 'string' ? outcome.type : 'OTHER';
+  const alreadyExplained = Boolean(outcome.reasonAlreadyGiven ?? outcome.noteAlreadyWritten);
+
+  type Question = { text: string; type: string; options: string[]; purpose: string };
+
+  const plans: Record<string, Question[]> = {
+    // No conversation happened, so nothing about price or objections.
+    NO_ANSWER: [
+      { text: 'How many times have you tried to reach them?', type: 'SINGLE_CHOICE', options: ['Once', '2-3 times', 'More than 3 times'], purpose: 'attempt count' },
+      { text: 'Did the contact details look valid?', type: 'SINGLE_CHOICE', options: ['Yes', 'Number unreachable', 'Email bounced', 'Not sure'], purpose: 'contact quality' },
+    ],
+    COULD_NOT_REACH: [
+      { text: 'What stopped you from reaching them?', type: 'SINGLE_CHOICE', options: ['Wrong number', 'Gatekeeper', 'No response to email', 'No usable contact at all'], purpose: 'contact quality' },
+      { text: 'Is there another channel worth trying?', type: 'FREE_TEXT', options: [], purpose: 'next step' },
+    ],
+    WON: [
+      { text: 'What was the real problem they wanted solved?', type: 'FREE_TEXT', options: [], purpose: 'pain point' },
+      { text: 'What made them decide now?', type: 'FREE_TEXT', options: [], purpose: 'timing' },
+    ],
+    INTERESTED: [
+      { text: 'What caught their interest?', type: 'FREE_TEXT', options: [], purpose: 'pain point' },
+      { text: 'Who else needs to be involved in the decision?', type: 'FREE_TEXT', options: [], purpose: 'decision maker' },
+    ],
+    EXISTING_PROVIDER: [
+      { text: 'How satisfied are they with their current provider?', type: 'SINGLE_CHOICE', options: ['Very satisfied', 'Satisfied', 'Some frustrations', 'Actively looking'], purpose: 'satisfaction' },
+      { text: 'When could this be revisited?', type: 'FREE_TEXT', options: [], purpose: 'reopen timing' },
+    ],
+    // BR-07 — Wrong Fit must end with an understandable reason.
+    WRONG_FIT: [
+      { text: 'What specifically did not fit?', type: 'SINGLE_CHOICE', options: ['Wrong industry', 'Company too small', 'Company too large', 'Wrong location', 'They do not buy this at all', 'Other'], purpose: 'root cause' },
+      { text: 'What should we have looked at to spot this earlier?', type: 'FREE_TEXT', options: [], purpose: 'targeting correction' },
+    ],
+    LOST: [
+      { text: 'What was the main reason?', type: 'SINGLE_CHOICE', options: ['Price', 'Timing', 'No need', 'Wrong fit', 'Existing provider', 'Other'], purpose: 'root cause' },
+      { text: 'Anything worth remembering for next time?', type: 'FREE_TEXT', options: [], purpose: 'context' },
+    ],
+    NOT_INTERESTED: [
+      { text: 'What was the main reason?', type: 'SINGLE_CHOICE', options: ['Price', 'Timing', 'No need', 'Wrong fit', 'Existing provider', 'Other'], purpose: 'root cause' },
+      { text: 'Anything worth remembering for next time?', type: 'FREE_TEXT', options: [], purpose: 'context' },
+    ],
+    FOLLOW_UP: [
+      { text: 'What has to happen before the next conversation?', type: 'FREE_TEXT', options: [], purpose: 'next step' },
+    ],
+  };
+
+  const questions = plans[type] ?? [
+    { text: 'What happened on this contact?', type: 'FREE_TEXT', options: [], purpose: 'context' },
+  ];
+
+  // BR-09 and BRD 7.12 — do not ask what the user has already told you.
+  const trimmed = alreadyExplained && questions.length > 1 ? questions.slice(0, 1) : questions;
+
+  return {
+    questions: trimmed,
+    rationale: `Simulated plan for ${type}${alreadyExplained ? ', shortened because a reason was already given' : ''}.`,
+  };
+};
+
+/**
+ * Turns the answers into a root cause and learning signals.
+ *
+ * Deliberately conservative: when the answers say "Other" or nothing much, it
+ * reports low confidence and asks for one clarification rather than picking the
+ * most plausible-sounding cause (BRD 10, BR-10).
+ */
+const feedbackClassification: Handler = request => {
+  const input = asRecord(request.input);
+  const outcome = asRecord(input.outcome);
+  const prospect = asRecord(input.prospect);
+  const type = typeof outcome.type === 'string' ? outcome.type : 'OTHER';
+
+  const answers = Array.isArray(input.answers) ? input.answers.map(asRecord) : [];
+  const text = answers
+    .map(answer => (typeof answer.answer === 'string' ? answer.answer : ''))
+    .join(' ')
+    .toLowerCase();
+
+  const note = typeof outcome.note === 'string' ? outcome.note.toLowerCase() : '';
+  const haystack = `${text} ${note}`;
+
+  const match = (...terms: string[]) => terms.some(term => haystack.includes(term));
+
+  let rootCause = 'OTHER';
+  let confidence = 0.35;
+
+  if (match('price', 'expensive', 'cost', 'budget')) {
+    rootCause = 'PRICE';
+    confidence = 0.8;
+  } else if (match('timing', 'later', 'next year', 'not now')) {
+    rootCause = 'TIMING';
+    confidence = 0.75;
+  } else if (match('provider', 'agency', 'supplier', 'already work')) {
+    rootCause = 'EXISTING_PROVIDER';
+    confidence = 0.8;
+  } else if (match('too small')) {
+    rootCause = 'COMPANY_TOO_SMALL';
+    confidence = 0.85;
+  } else if (match('too large', 'too big')) {
+    rootCause = 'COMPANY_TOO_LARGE';
+    confidence = 0.85;
+  } else if (match('wrong industry', 'industry')) {
+    rootCause = 'NOT_THE_RIGHT_INDUSTRY';
+    confidence = 0.8;
+  } else if (match('location', 'country', 'city')) {
+    rootCause = 'WRONG_LOCATION';
+    confidence = 0.75;
+  } else if (match('no need', 'do not buy', "don't buy", 'not relevant')) {
+    rootCause = 'NO_NEED';
+    confidence = 0.8;
+  } else if (match('wrong number', 'bounced', 'unreachable', 'gatekeeper', 'no usable contact')) {
+    rootCause = 'BAD_CONTACT_DETAILS';
+    confidence = 0.85;
+  }
+
+  const reasonRequired = input.reasonRequired === true;
+  const clarificationAvailable = input.clarificationAvailable === true;
+  const needsClarification = reasonRequired && confidence < 0.5 && clarificationAvailable;
+
+  const industry = typeof prospect.industry === 'string' ? prospect.industry : null;
+  const size = typeof prospect.size === 'string' ? prospect.size : null;
+
+  const signals: Array<{ signalType: string; subject: string; observation: string; confidence: number }> = [];
+
+  // An unanswered call says nothing about fit — only about the contact data.
+  if (type === 'NO_ANSWER' || type === 'COULD_NOT_REACH') {
+    signals.push({
+      signalType: 'CONTACT_QUALITY',
+      subject: industry ? `industry:${industry.toLowerCase()}` : 'contact:general',
+      observation: 'Could not reach this prospect on the details we found.',
+      confidence: Math.min(confidence, 0.6),
+    });
+  } else if (type === 'WRONG_FIT') {
+    if (industry && rootCause === 'NOT_THE_RIGHT_INDUSTRY') {
+      signals.push({
+        signalType: 'ICP_ADJUSTMENT',
+        subject: `industry:${industry.toLowerCase()}`,
+        observation: `Marked Wrong Fit on industry: ${industry}.`,
+        confidence,
+      });
+    }
+    if (size && (rootCause === 'COMPANY_TOO_SMALL' || rootCause === 'COMPANY_TOO_LARGE')) {
+      signals.push({
+        signalType: 'ICP_ADJUSTMENT',
+        subject: `size:${size}`,
+        observation: `Marked Wrong Fit on company size: ${size}.`,
+        confidence,
+      });
+    }
+    signals.push({
+      signalType: 'WRONG_FIT_REASON',
+      subject: `reason:${rootCause.toLowerCase()}`,
+      observation: 'Sales confirmed this lead was not a fit.',
+      confidence,
+    });
+  } else if (type === 'WON' || type === 'INTERESTED') {
+    signals.push({
+      signalType: 'WIN_DRIVER',
+      subject: industry ? `industry:${industry.toLowerCase()}` : 'segment:unknown',
+      observation: type === 'WON' ? 'Closed successfully.' : 'Showed genuine interest.',
+      confidence: Math.max(confidence, 0.6),
+    });
+  } else if (type === 'LOST' || type === 'NOT_INTERESTED') {
+    signals.push({
+      signalType: rootCause === 'PRICE' ? 'PRICE_SENSITIVITY' : 'LOSS_DRIVER',
+      subject: `reason:${rootCause.toLowerCase()}`,
+      observation: 'Lost after contact.',
+      confidence,
+    });
+  } else if (type === 'EXISTING_PROVIDER') {
+    signals.push({
+      signalType: 'EXISTING_PROVIDER',
+      subject: industry ? `industry:${industry.toLowerCase()}` : 'segment:unknown',
+      observation: 'Already served by another provider.',
+      confidence,
+    });
+  }
+
+  return {
+    rootCause,
+    summary:
+      confidence >= 0.5
+        ? `Simulated reading of the answers: the main cause looks like ${rootCause.replace(/_/g, ' ').toLowerCase()}.`
+        : 'The answers do not clearly establish a cause. Recorded with low confidence rather than guessing.',
+    confidence,
+    signals: needsClarification ? [] : signals,
+    needsClarification,
+    ...(needsClarification
+      ? { clarificationQuestion: 'In your own words, what was the single biggest reason this did not work out?' }
+      : {}),
+  };
+};
+
 const handlers: Partial<Record<AiOperationType, Handler>> = {
   BRAIN_STRUCTURING: structureBrain,
   COPILOT: salesCopilot,
+  FEEDBACK_QUESTIONS: feedbackQuestions,
+  FEEDBACK_CLASSIFICATION: feedbackClassification,
 };
 
 /** Rough token estimate — enough for realistic usage rows at zero cost. */

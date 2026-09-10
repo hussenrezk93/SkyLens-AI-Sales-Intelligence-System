@@ -408,6 +408,64 @@ The answer is cached on the lead for a week, because every regeneration is a pai
 `cached: true` says no call was made. It is a `POST` for that reason — a cache miss costs
 money.
 
+### Outcomes and adaptive feedback
+
+| Method | Path | Permission | Description |
+|---|---|---|---|
+| `POST` | `/leads/:campaignLeadId/outcomes` | `outcome:record` | Record what happened |
+| `GET` | `/leads/:campaignLeadId/outcomes` | `lead:view` | Outcomes for one lead |
+| `GET` | `/outcomes/:outcomeId` | `lead:view` | One outcome with its session |
+| `PATCH` | `/outcomes/:outcomeId` | `outcome:record` | Amend the reason or note |
+| `GET` | `/follow-ups` | `lead:view` | Follow-ups coming due (`?withinDays=`) |
+| `GET` | `/outcomes/:outcomeId/feedback` | `feedback:answer` | The session for an outcome |
+| `POST` | `/feedback/:sessionId/start` | `feedback:answer` | Plan the questions |
+| `GET` | `/feedback/:sessionId` | `feedback:answer` | Current state and next question |
+| `POST` | `/feedback/:sessionId/answer` | `feedback:answer` | Answer; returns the next question or the result |
+| `POST` | `/feedback/:sessionId/skip` | `feedback:answer` | Abandon the feedback |
+
+**BR-08 is the rule to know.** `NO_ANSWER` and `COULD_NOT_REACH` move the lead to
+`CONTACT_ATTEMPTED`, never to `CLOSED_LOST`. Nobody said no; the phone rang out. Treating
+silence as a loss would poison every metric and teach the learning engine that a business
+which never picked up was a bad fit.
+
+| Outcome | Sales state |
+|---|---|
+| `WON` | `CLOSED_WON` |
+| `LOST`, `NOT_INTERESTED`, `WRONG_FIT` | `CLOSED_LOST` |
+| `INTERESTED` | `NEGOTIATING` |
+| `FOLLOW_UP`, `EXISTING_PROVIDER` | `FOLLOW_UP_NEEDED` |
+| `NO_ANSWER`, `COULD_NOT_REACH` | `CONTACT_ATTEMPTED` |
+
+`FOLLOW_UP` requires `followUpAt`, and it cannot be in the past (AC-10).
+
+#### The feedback loop
+
+Recording an outcome creates a `PENDING` session; nothing is asked until the user opens
+it. Then: `start` → answer → answer → done. The response after each answer carries either
+the next question or the finished classification.
+
+The questions depend on what happened (BRD 7.12). An unanswered call is asked about the
+contact channel and the attempts made — **never about price, objections or competitors**,
+because nobody spoke to anyone and any answer would be invented. That is enforced by
+filtering the generated plan, not only by asking the model nicely.
+
+Two or three questions is normal and five is the hard ceiling (BR-09). A user who already
+wrote a reason gets asked less.
+
+When a required reason is genuinely ambiguous, the agent asks **one** clarification rather
+than guessing, still inside the ceiling (BRD 10). If it is still vague, the result is
+stored with `lowConfidence: true` instead of a plausible-sounding certainty.
+
+The user's own words are stored on the outcome and never rewritten; the AI's reading lives
+on the session (BR-07, BRD 12). A reason the user picked is never overwritten — the AI
+only fills in one they left blank.
+
+Skipping keeps the outcome and emits no signal (BRD 10): a signal with no reason behind it
+is exactly the noise BR-10 keeps out of the learning engine.
+
+Completing a session emits **learning signals, never rules** (BR-10). Turning repeated
+signals into patterns an Admin can accept is Part 9.
+
 ### Budget
 
 | Method | Path | Permission | Description |
@@ -670,7 +728,7 @@ npm.cmd run test:unit     # pure logic only, no database, ~1s
 npm.cmd run test:coverage # with a line/branch/function report
 ```
 
-**241 tests pass**, at roughly 95% line and 82% branch coverage.
+**272 tests pass**, at roughly 95% line and 82% branch coverage.
 
 The suite is in two layers. **Unit tests** cover pure logic with no database or network —
 password hashing, tokens, the permission matrix, tenant scoping, scoring, candidate
@@ -709,7 +767,7 @@ place worth attention.
 - [x] **Part 5 — Campaigns, budget and cost estimation**: campaign setup, connectors, Budget-to-Leads, cap enforcement
 - [x] **Part 6 — Lead generation pipeline**: async jobs, progressive results, scoring, retry
 - [x] **Part 7 — Lead list, details and sales copilot**: filters, printing, explainability, copilot
-- [ ] Part 8 — Outcomes and adaptive feedback
+- [x] **Part 8 — Outcomes and adaptive feedback**: outcome lifecycle, adaptive agent, learning signals
 - [ ] Part 9 — Learning engine
 - [ ] Part 10 — Dashboard and KPIs
 - [ ] Part 11 — API documentation and handoff
