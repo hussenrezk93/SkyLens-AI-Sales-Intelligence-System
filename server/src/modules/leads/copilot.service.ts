@@ -65,6 +65,7 @@ export async function getCopilot(
       copilotModel: true,
       lead: {
         select: {
+          id: true,
           companyName: true,
           website: true,
           industry: true,
@@ -132,7 +133,7 @@ export async function getCopilot(
   // AC-08 — a repeat conversation should not open like a first one.
   const priorContact = await prisma.salesOutcome.findFirst({
     where: {
-      campaignLead: { leadId: { equals: (await prisma.campaignLead.findUniqueOrThrow({ where: { id: campaignLeadId }, select: { leadId: true } })).leadId }, campaignId: { not: row.campaign.id } },
+      campaignLead: { leadId: row.lead.id, campaignId: { not: row.campaign.id } },
     },
     select: { outcomeType: true, createdAt: true, campaignLead: { select: { campaign: { select: { name: true } } } } },
     orderBy: { createdAt: 'desc' },

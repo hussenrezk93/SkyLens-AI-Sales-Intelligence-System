@@ -596,6 +596,26 @@ parent that owns one, so no query can cross a tenant boundary (BRD 7.17). The on
 deliberate exception is `source_connectors.company_id = NULL`, which marks a
 platform-wide connector any tenant may enable.
 
+### Deletion behaviour — read before adding a delete endpoint
+
+Nothing in this product hard-deletes a service or a user. Services are **retired**
+(`isActive = false`) and users are **deactivated**, because campaigns, outcomes and lead
+history all point back at them and that history has to stay readable (BR-03, BRD 11).
+
+Four foreign keys were originally `ON DELETE RESTRICT` and made a tenant that had
+recorded a single sales outcome impossible to delete at all. They now read:
+
+| Column | Behaviour | Why |
+|---|---|---|
+| `sales_outcomes.user_id` | nullable, `SET NULL` | The outcome is the business fact; it outlives the account that recorded it, as `lead_history.user_id` already did |
+| `feedback_sessions.user_id` | nullable, `SET NULL` | Same |
+| `campaigns.created_by_user_id` | nullable, `SET NULL` | A campaign survives the removal of its creator |
+| `campaigns.service_id` | `CASCADE` | **Only safe because services are never deleted.** A campaign is meaningless without its service (FR-CB-02), so the column stays `NOT NULL` and cascade is the only option that lets a tenant be deleted |
+
+That last row is the one to be careful with: **adding a hard-delete for services would
+silently destroy the campaigns that used them.** If service deletion is ever needed, block
+it while campaigns reference the service, rather than relying on the cascade.
+
 In code, tenant-owned queries take their filter from `tenantScope(request)`, and rows
 fetched by id are re-checked with `assertTenantOwned`. A cross-tenant reference answers
 **404, not 403** — confirming that an id exists but belongs to someone else is itself a
