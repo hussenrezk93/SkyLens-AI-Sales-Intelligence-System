@@ -5,6 +5,7 @@ import { brainRouter } from './modules/brain/brain.routes.js';
 import { budgetRouter } from './modules/budget/budget.routes.js';
 import { campaignRouter } from './modules/campaigns/campaign.routes.js';
 import { generationRouter } from './modules/generation/generation.routes.js';
+import { leadRouter } from './modules/leads/lead.routes.js';
 
 /**
  * Versioned API surface. Every feature module mounts its own router here so the
@@ -18,3 +19,4 @@ apiRouter.use(brainRouter);
 apiRouter.use(budgetRouter);
 apiRouter.use(campaignRouter);
 apiRouter.use(generationRouter);
+apiRouter.use(leadRouter);

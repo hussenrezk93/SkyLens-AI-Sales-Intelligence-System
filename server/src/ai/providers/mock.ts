@@ -80,8 +80,96 @@ const structureBrain: Handler = request => {
   };
 };
 
+
+/**
+ * BRD 7.10 — a simulated Sales Copilot.
+ *
+ * Every line it writes is assembled from the evidence and the seller's own
+ * profile, never from anything it made up. That is not politeness: this output
+ * is read aloud to a real prospect, so an invented "I saw you opened a second
+ * branch" would be the seller telling a stranger something untrue about their
+ * own business (BR-05, BRD 12).
+ */
+const salesCopilot: Handler = request => {
+  const input = asRecord(request.input);
+  const prospect = asRecord(input.prospect);
+  const service = asRecord(input.service);
+  const seller = asRecord(input.seller);
+  const priorContact = asRecord(input.priorContact);
+
+  const evidence = Array.isArray(input.evidence) ? input.evidence.map(asRecord) : [];
+  const claims = evidence
+    .map(item => item.claim)
+    .filter((claim): claim is string => typeof claim === 'string');
+
+  const company = typeof prospect.companyName === 'string' ? prospect.companyName : 'this company';
+  const serviceName = typeof service.name === 'string' ? service.name : 'our service';
+  const problem = typeof service.problemSolved === 'string' ? service.problemSolved : null;
+
+  const opening = priorContact.outcome
+    ? `We spoke with ${company} before — the conversation ended as "${String(priorContact.outcome)
+        .replace(/_/g, ' ')
+        .toLowerCase()}". Reaching out again about ${serviceName}, since circumstances may have changed since then.`
+    : claims.length > 0
+      ? `Reaching out to ${company} after noticing: ${claims[0]}. We work on ${serviceName}${
+          problem ? `, specifically where ${problem.toLowerCase()}` : ''
+        }.`
+      : `Reaching out to ${company} about ${serviceName}. We have limited public information so far, so the first call is about understanding whether this is even relevant.`;
+
+  // Questions test what the evidence suggests rather than asserting it.
+  const questions = claims.length > 0
+    ? [
+        `How is ${company} handling ${problem ? problem.toLowerCase() : 'this area'} today?`,
+        `We noticed ${claims[0]?.toLowerCase()} — is that changing anything on your side?`,
+        'Who else would need to be part of a conversation like this?',
+      ]
+    : [
+        `How does ${company} currently approach ${problem ? problem.toLowerCase() : 'this area'}?`,
+        'What would have to be true for this to be worth your time?',
+        'Who owns this decision internally?',
+      ];
+
+  const painPoints = claims.slice(0, 3).map(claim => ({
+    point: problem ? `May be feeling the cost of ${problem.toLowerCase()}` : 'May have an unmet need in this area',
+    rationale: `Inferred from public evidence: ${claim}`,
+  }));
+
+  const sellerObjections = Array.isArray(seller.commonObjections) ? seller.commonObjections.map(asRecord) : [];
+  const objections = sellerObjections.slice(0, 3).map(item => ({
+    objection: typeof item.objection === 'string' ? item.objection : 'Not the right time',
+    guidance:
+      typeof item.guidance === 'string'
+        ? item.guidance
+        : 'Ask what would need to change for the timing to work, and agree when to revisit.',
+  }));
+
+  return {
+    suggestedOpening: opening.slice(0, 1500),
+    discoveryQuestions: questions,
+    possiblePainPoints:
+      painPoints.length > 0
+        ? painPoints
+        : [
+            {
+              point: 'Unknown — not enough public evidence to form a hypothesis',
+              rationale: 'No sourced claims were gathered for this lead, so any pain point would be a guess.',
+            },
+          ],
+    likelyObjections:
+      objections.length > 0
+        ? objections
+        : [
+            {
+              objection: 'We already have this covered',
+              guidance: 'Ask what is covered and what is not, and offer to help only with the gap.',
+            },
+          ],
+  };
+};
+
 const handlers: Partial<Record<AiOperationType, Handler>> = {
   BRAIN_STRUCTURING: structureBrain,
+  COPILOT: salesCopilot,
 };
 
 /** Rough token estimate — enough for realistic usage rows at zero cost. */

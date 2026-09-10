@@ -361,6 +361,53 @@ starting a new one, so finished leads are never generated or paid for twice. On 
 the server marks jobs that were still `RUNNING` as `PARTIAL`, since their completed leads
 are already durable.
 
+### Leads and the sales workspace
+
+| Method | Path | Permission | Description |
+|---|---|---|---|
+| `GET` | `/leads` | `lead:view` | Leads across every campaign |
+| `GET` | `/campaigns/:campaignId/leads` | `lead:view` | Leads in one campaign |
+| `GET` | `/campaigns/:campaignId/leads/print` | `lead:print` | Printable list — every match, not one page |
+| `GET` | `/leads/:campaignLeadId` | `lead:view` | Full detail (AC-09) |
+| `PATCH` | `/leads/:campaignLeadId` | `lead:view` | Move the sales state, or add a timeline note |
+| `POST` | `/leads/:campaignLeadId/copilot` | `lead:view` | Sales Copilot; `?refresh=true` regenerates |
+
+Default sort is **score descending** (BRD 7.9). Filters, all combinable:
+
+| Filter | Values |
+|---|---|
+| `minScore`, `maxScore` | 0-100 |
+| `qualificationStatus` | `QUALIFIED`, `REVIEW`, `LOW_PRIORITY` (comma-separated) |
+| `verificationStatus` | `VERIFIED`, `PARTIALLY_VERIFIED`, `NEEDS_REVIEW` |
+| `industry`, `location` | comma-separated, case-insensitive |
+| `hasContact`, `hasDecisionMaker` | `true` / `false` |
+| `salesState`, `salesOutcome` | comma-separated |
+| `previouslyContacted` | `true` / `false` |
+| `search` | matches part of the company name |
+| `excludeSimulated` | `true` hides simulated leads |
+| `sortBy`, `sortOrder` | `score` \| `generatedAt` \| `companyName`, `asc` \| `desc` |
+
+Missing information is stated, never filled in: a lead with no contact returns
+`contactFound: false` and `decisionMakerLabel: "Not Found"` (BR-05, BR-04).
+
+A business already spoken to carries `previousContact` — `"Previously contacted -
+interested - 3 months ago"` — and the detail view lists every other campaign it has
+appeared in (AC-08).
+
+`PATCH /leads/:id` accepts only `currentSalesState` and `note`. There is no score field:
+BR-02 forbids manual score changes, so sending one is a 400 rather than a silent no-op.
+
+#### Sales Copilot
+
+`POST /leads/:id/copilot` returns a suggested opening, about three discovery questions,
+possible pain points and likely objections — each with the reason it is suspected, because
+BRD 12 requires inferences to read as inferences and not as facts about the prospect. The
+response carries `disclaimer` and `disclaimerAr`; show them.
+
+The answer is cached on the lead for a week, because every regeneration is a paid AI call.
+`cached: true` says no call was made. It is a `POST` for that reason — a cache miss costs
+money.
+
 ### Budget
 
 | Method | Path | Permission | Description |
@@ -623,7 +670,7 @@ npm.cmd run test:unit     # pure logic only, no database, ~1s
 npm.cmd run test:coverage # with a line/branch/function report
 ```
 
-**206 tests pass**, at 95% line and 82% branch coverage.
+**241 tests pass**, at roughly 95% line and 82% branch coverage.
 
 The suite is in two layers. **Unit tests** cover pure logic with no database or network —
 password hashing, tokens, the permission matrix, tenant scoping, scoring, candidate
@@ -661,7 +708,7 @@ place worth attention.
 - [x] **Part 4 — Company Brain & services**: AI provider layer, brain CRUD, AI structuring
 - [x] **Part 5 — Campaigns, budget and cost estimation**: campaign setup, connectors, Budget-to-Leads, cap enforcement
 - [x] **Part 6 — Lead generation pipeline**: async jobs, progressive results, scoring, retry
-- [ ] Part 7 — Lead list, details and sales copilot
+- [x] **Part 7 — Lead list, details and sales copilot**: filters, printing, explainability, copilot
 - [ ] Part 8 — Outcomes and adaptive feedback
 - [ ] Part 9 — Learning engine
 - [ ] Part 10 — Dashboard and KPIs
