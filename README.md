@@ -104,8 +104,10 @@ connection is down.
 | `npm run dev:server` | API only, with watch-reload |
 | `npm run dev:client` | Vite dev server only |
 | `npm run typecheck` | TypeScript across the server, the tests, the seed and the Prisma config |
-| `npm test` | Backend test suite (`node:test`) — needs a live database |
-| `npm run test:watch` | The same suite, re-running on change |
+| `npm test` | Full test suite (`node:test`) — needs a live database |
+| `npm run test:unit` | Pure unit tests only — no database, runs in about a second |
+| `npm run test:watch` | The full suite, re-running on change |
+| `npm run test:coverage` | The full suite with a line, branch and function report |
 | `npm run build` | `build:server` then `build:client` |
 | `npm run build:server` | Regenerate the Prisma client and compile the API to `server/dist` |
 | `npm run build:client` | Build the web bundle into `dist` |
@@ -608,17 +610,38 @@ real rates with `AI_PRICING_JSON` before running OpenAI in production.
 ## Testing
 
 ```powershell
-npm.cmd test
+npm.cmd test              # everything (needs a database)
+npm.cmd run test:unit     # pure logic only, no database, ~1s
+npm.cmd run test:coverage # with a line/branch/function report
 ```
 
-The suite needs a live database — it creates its own tenants and fixtures and removes
-them afterwards, so it never touches seeded rows. AI-dependent paths run against the mock
-provider, so no test makes a network call or costs money.
+**206 tests pass**, at 95% line and 82% branch coverage.
 
-89 tests currently pass, covering the HTTP foundation, authentication, cross-tenant
-isolation (AC-18), the permission matrix, the Company Brain, AI usage accounting,
-campaign setup, budget cap enforcement (BR-15), and the generation pipeline —
-de-duplication, scoring, the verification gate, interruption and retry.
+The suite is in two layers. **Unit tests** cover pure logic with no database or network —
+password hashing, tokens, the permission matrix, tenant scoping, scoring, candidate
+assessment, canonical identity, pagination and pricing. **Integration tests** drive the
+real HTTP surface against a real database; they create their own tenants and fixtures and
+remove them afterwards, so they never touch seeded rows. AI-dependent paths run against
+the mock provider, so no test makes a network call or costs money.
+
+Branch coverage matters more than line coverage here, because the lines are easy to reach
+through a happy path and the branches are where the rules live. The security- and
+rules-critical modules are covered close to completely:
+
+| Module | Branches | What it decides |
+|---|---|---|
+| `core/permissions.ts` | 100% | The BRD 5 role matrix |
+| `core/tenant.ts` | 100% | Whether one tenant can reach another's data |
+| `core/http.ts`, `core/errors.ts` | 100% | Pagination arithmetic, the error contract |
+| `pipeline/assess.ts` | 97% | Customer Fit — 30% of every score |
+| `core/password.ts` | 95% | Including every malformed-hash rejection path |
+| `core/tokens.ts` | 92% | Forged, expired and claim-less tokens |
+| `pipeline/scoring.ts` | 93% | The BRD 7.6 weights and the FR-VF-06 gate |
+
+What remains lightly covered is deliberate: infrastructure wiring (logger transports,
+the Prisma client, SPA mounting) and provider-error paths that need a real network
+failure to reach honestly. Service-layer error branches sit at 63-77% and are the next
+place worth attention.
 
 ---
 

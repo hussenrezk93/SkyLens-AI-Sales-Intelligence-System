@@ -23,7 +23,9 @@
     "db:push": "prisma db push",
     "db:seed": "prisma db seed",
     "db:studio": "prisma studio",
-    "db:reset": "prisma migrate reset"
+    "db:reset": "prisma migrate reset",
+    "test:coverage": "cross-env NODE_ENV=test node --env-file-if-exists=.env --env-file-if-exists=.env.test --import tsx --test --experimental-test-coverage \"server/src/**/*.test.ts\"",
+    "test:unit": "cross-env NODE_ENV=test node --env-file-if-exists=.env.test --import tsx --test \"server/src/core/*.test.ts\" \"server/src/ai/*.test.ts\" \"server/src/modules/generation/pipeline/*.test.ts\""
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.124.0",
