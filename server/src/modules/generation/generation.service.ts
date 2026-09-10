@@ -8,7 +8,9 @@ import { discoveryIsSimulated } from './drivers/registry.js';
 import type { QualityMode } from '../../generated/prisma/enums.js';
 
 /**
- * Starting, watching and retrying generation jobs (BRD 7.8).
+ * Starting, watching and retrying generation jobs
+ * (BRD 7.8; AC-04 — an async job with visible stages, X/Y ready counts and
+ * leads appearing before the job finishes; AC-16 — recovery after a stop).
  *
  * BR-12 and FR-CA-05: generation begins only when a user presses Generate
  * Leads. Nothing in this module runs on a schedule.

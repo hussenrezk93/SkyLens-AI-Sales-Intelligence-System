@@ -922,6 +922,50 @@ the Prisma client, SPA mounting) and provider-error paths that need a real netwo
 failure to reach honestly. Service-layer error branches sit at 63-77% and are the next
 place worth attention.
 
+
+---
+
+## BRD acceptance criteria
+
+Where each of the BRD's eighteen acceptance criteria lives, and what is honestly not
+verifiable yet.
+
+| # | Criterion | Where | Status |
+|---|---|---|---|
+| AC-01 | Company Brain saved and consumed by a campaign | `modules/brain`, `/company/readiness` | ✅ |
+| AC-02 | Campaign with service, target, mode, lead count, goal | `modules/campaigns` | ✅ |
+| AC-03 | Estimate before Generate, marked approximate | `/campaigns/:id/estimate` | ✅ |
+| AC-04 | Async job, visible stages, X/Y ready, progressive results | `modules/generation` | ✅ |
+| AC-05 | ~100 balanced leads in 3-7 minutes under normal conditions | measured by `dashboard.generation.generationTime` | ⚠️ **measurable, not yet provable** |
+| AC-06 | A Qualified lead has verified identity and at least one evidence | `pipeline/scoring.ts` (FR-VF-06 gate) | ✅ |
+| AC-07 | Every lead has a score, status and explainable reasons | `scoreComponents`, `whyThisLead`, strong/weak signals | ✅ |
+| AC-08 | A repeat lead shows previous generation, contact and outcome | `previousContact`, `otherCampaigns` | ✅ |
+| AC-09 | Overview, Why this Lead, evidence, contacts, copilot, history | `GET /leads/:id` | ✅ |
+| AC-10 | Every outcome can be saved; follow-up stores a date | `modules/outcomes` | ✅ |
+| AC-11 | Questions vary by context, stop early, never exceed five | `feedback.service.ts` | ✅ |
+| AC-12 | Wrong Fit needs a reason; free text saved and classified | `feedback.service.ts`, BR-07 | ✅ |
+| AC-13 | Signals become patterns; Admin accepts or ignores; only accepted rules apply | `modules/learning` | ✅ |
+| AC-14 | The dashboard computes Sales-Validated Lead Accuracy against 75% | `/dashboard/accuracy` | ✅ |
+| AC-15 | Real usage recorded, overspend prevented, calculator uses history | `modules/budget` | ✅ |
+| AC-16 | Partial failure keeps leads and offers Retry Remaining | `job-runner.ts`, `/jobs/:id/retry` | ✅ |
+| AC-17 | Core flows work in Arabic and English; the Arabic UI is RTL | 90 `messageAr` strings; AI replies in the input language | ⚠️ **backend done, RTL is frontend** |
+| AC-18 | Automated tests prove a user cannot reach another tenant's data | every module's test file | ✅ |
+
+### The two that are not closed, and why
+
+**AC-05 — the timing target.** The measurement exists: the dashboard reports
+`averageSecondsPer100Leads` against the BRD 7.8 window and says whether it fits. But the
+number it measures today comes from the simulation driver, whose latency is a config
+value. **This cannot be proved until real source connectors exist**, because it is a
+statement about how real sources respond. Nothing more can honestly be done here from
+the backend side.
+
+**AC-17 — localisation.** Every user-facing error carries `messageAr`, users and companies
+carry a language, and the AI prompts reply in the language of their input. **RTL layout is
+a frontend concern** and cannot be delivered from here.
+
+Everything else is implemented and covered by a test that names the criterion.
+
 ---
 
 ## Build progress

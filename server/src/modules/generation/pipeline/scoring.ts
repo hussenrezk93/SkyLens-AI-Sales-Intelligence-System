@@ -9,6 +9,10 @@ import type { QualificationStatus, VerificationStatus } from '../../../generated
  *
  * Every score must be explainable (AC-07): the per-factor breakdown, the
  * strong and weak signals, and a short "Why this Lead" all travel with it.
+ *
+ * AC-06 is enforced here too, as a gate rather than a weight: a Qualified lead
+ * must have a verified core identity and at least one piece of campaign-linked
+ * evidence, however high it scores.
  */
 
 /** The BRD 7.6 factor weights. They must sum to 1. */

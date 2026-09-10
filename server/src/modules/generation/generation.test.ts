@@ -9,7 +9,8 @@ import { canonicalKey, mergeByCanonicalKey, normaliseName } from './pipeline/can
 import { QUALIFIED_THRESHOLD, SCORE_WEIGHTS, computeScore } from './pipeline/scoring.js';
 
 /**
- * Lead generation (BRD 7.8, FR-GN-01..06, FR-DD-04..06, FR-VF-06, BR-13).
+ * Lead generation
+ * (BRD 7.8; FR-GN-01..06, FR-DD-04..06, FR-VF-06, BR-13; AC-04, AC-06, AC-07, AC-16).
  *
  * Runs against the simulation driver, so the whole pipeline is exercised
  * end to end without source credentials — and the tests assert that everything
