@@ -6,6 +6,8 @@ import { disconnectDatabase, getPrisma } from '../../db/prisma.js';
 import { hashPassword } from '../../core/password.js';
 import { startTestServer, type TestClient } from '../../testing/http-client.js';
 import { OUTCOME_TO_SALES_STATE } from './outcome.schemas.js';
+import { resolveActiveRules } from '../learning/rules.service.js';
+import { Prisma } from '../../generated/prisma/client.js';
 
 /**
  * Sales outcomes and the Adaptive Feedback Agent
@@ -480,8 +482,23 @@ describe('Sales outcomes and adaptive feedback', () => {
     assert.ok(signals.some(signal => signal.signalType === 'WRONG_FIT_REASON'));
 
     // BR-10 — nothing here becomes an active rule on its own.
-    const insights = await prisma.learningInsight.count({ where: { companyId: fixture.companyId } });
-    assert.equal(insights, 0, 'one piece of feedback must not create a rule');
+    //
+    // Cluster rows do exist: the learning engine starts counting as soon as a
+    // signal arrives. What must not exist is anything that can affect search or
+    // scoring, so the assertion is on rules in force, not on row count.
+    const active = await resolveActiveRules(fixture.companyId, null);
+    assert.deepEqual(active, [], 'one piece of feedback must not put a rule into force');
+
+    const accepted = await prisma.learningInsight.count({
+      where: { companyId: fixture.companyId, status: 'ACCEPTED' },
+    });
+    assert.equal(accepted, 0, 'nothing may be accepted without an Admin saying so');
+
+    // And a cluster this thin must not even be proposing a change yet.
+    const premature = await prisma.learningInsight.count({
+      where: { companyId: fixture.companyId, stage: 'NEW_SIGNAL', NOT: { proposedRule: { equals: Prisma.DbNull } } },
+    });
+    assert.equal(premature, 0, 'a single signal must propose nothing');
   });
 
   test('an unanswered call produces a contact-quality signal, not an ICP one', async () => {

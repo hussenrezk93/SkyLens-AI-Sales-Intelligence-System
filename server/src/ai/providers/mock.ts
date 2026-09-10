@@ -370,11 +370,76 @@ const feedbackClassification: Handler = request => {
   };
 };
 
+
+/**
+ * BRD 7.13 — a simulated pattern summariser.
+ *
+ * Proposes a change only where the signal type actually justifies one. The
+ * contact-quality case is the interesting one: nobody answering the phone says
+ * something about the data we found, not about whether the segment is worth
+ * selling to, so it must never propose an exclusion.
+ */
+const learningSummary: Handler = request => {
+  const input = asRecord(request.input);
+  const signalType = typeof input.signalType === 'string' ? input.signalType : 'OTHER';
+  const dimension = typeof input.dimension === 'string' ? input.dimension : 'other';
+  const value = typeof input.value === 'string' ? input.value : 'unknown';
+  const count = typeof input.signalCount === 'number' ? input.signalCount : 0;
+  const confidence = typeof input.averageConfidence === 'number' ? input.averageConfidence : 0;
+
+  const sample = `Based on ${count} signal(s) at ${(confidence * 100).toFixed(0)}% average confidence.`;
+
+  // Contact-quality problems are a data issue, never a reason to drop a segment.
+  if (signalType === 'CONTACT_QUALITY') {
+    return {
+      summary: `Contact details for ${dimension} "${value}" repeatedly failed to reach anyone. ${sample}`,
+      proposedRule: null,
+      reasoning:
+        'This is a data-quality problem, not evidence about fit. Excluding the segment would discard businesses nobody has actually spoken to.',
+    };
+  }
+
+  if (signalType === 'ICP_ADJUSTMENT' || signalType === 'WRONG_FIT_REASON') {
+    return {
+      summary: `Sales repeatedly marked ${dimension} "${value}" as a wrong fit. ${sample}`,
+      proposedRule: {
+        action: count >= 8 ? 'EXCLUDE' : 'DEPRIORITISE',
+        dimension,
+        value,
+        weightDelta: count >= 8 ? 0 : -0.3,
+        note: `Derived from ${count} wrong-fit signals.`,
+      },
+      reasoning: 'The signals consistently point at the same targeting dimension.',
+    };
+  }
+
+  if (signalType === 'WIN_DRIVER') {
+    return {
+      summary: `${dimension} "${value}" converts noticeably better than average. ${sample}`,
+      proposedRule: {
+        action: 'PRIORITISE',
+        dimension,
+        value,
+        weightDelta: 0.2,
+        note: `Derived from ${count} positive outcomes.`,
+      },
+      reasoning: 'Repeated wins in the same segment are worth weighting towards.',
+    };
+  }
+
+  return {
+    summary: `${count} signal(s) about ${dimension} "${value}". ${sample}`,
+    proposedRule: null,
+    reasoning: 'These signals do not clearly justify changing search or scoring.',
+  };
+};
+
 const handlers: Partial<Record<AiOperationType, Handler>> = {
   BRAIN_STRUCTURING: structureBrain,
   COPILOT: salesCopilot,
   FEEDBACK_QUESTIONS: feedbackQuestions,
   FEEDBACK_CLASSIFICATION: feedbackClassification,
+  LEARNING_AGGREGATION: learningSummary,
 };
 
 /** Rough token estimate — enough for realistic usage rows at zero cost. */

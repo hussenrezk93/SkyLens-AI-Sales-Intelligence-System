@@ -5,6 +5,12 @@ import { asJson, asJsonArray, asJsonObject } from '../../db/json.js';
 import { driverFor, discoveryIsSimulated } from './drivers/registry.js';
 import { mergeByCanonicalKey } from './pipeline/canonical.js';
 import { assess, type FitRule } from './pipeline/assess.js';
+import {
+  applyRulesToCandidate,
+  applyRulesToQuery,
+  resolveActiveRules,
+  type ActiveRule,
+} from '../learning/rules.service.js';
 import { computeScore } from './pipeline/scoring.js';
 import type { DiscoveredCandidate, DiscoveryQuery } from './drivers/types.js';
 import type { GenerationStage, QualityMode } from '../../generated/prisma/enums.js';
@@ -93,6 +99,7 @@ export async function runJob(options: StartJobOptions): Promise<void> {
         qualityMode: true,
         requestedLeads: true,
         targetFilters: true,
+        serviceId: true,
         service: { select: { name: true, problemSolved: true } },
         sources: {
           where: { enabled: true },
@@ -130,12 +137,29 @@ export async function runJob(options: StartJobOptions): Promise<void> {
     const structured = asJsonObject(asJsonObject(brain?.profileJson).structured);
     const searchContext = asJsonObject(structured.searchContext);
 
+    // BR-11 / FR-DD-01 — only ACCEPTED insights reach this point, and they are
+    // resolved now rather than stored on the campaign, so a rule accepted after
+    // a campaign was created still applies to its next run and a rule revoked
+    // stops applying immediately.
+    const activeRules: ActiveRule[] = await resolveActiveRules(companyId, campaign.serviceId);
+    const tuned = applyRulesToQuery(
+      { keywords: asStringList(filters.keywords), excludeKeywords: asStringList(filters.excludeKeywords) },
+      activeRules,
+    );
+
+    if (activeRules.length > 0) {
+      jobLog.info(
+        { rules: activeRules.length, appliedToSearch: tuned.appliedRuleIds.length },
+        'Applying accepted learning rules to this run',
+      );
+    }
+
     const query: DiscoveryQuery = {
       industries: asStringList(filters.industries),
       locations: asStringList(filters.locations),
       companySizes: asStringList(filters.companySizes),
-      keywords: asStringList(filters.keywords),
-      excludeKeywords: asStringList(filters.excludeKeywords),
+      keywords: tuned.keywords,
+      excludeKeywords: tuned.excludeKeywords,
       serviceName: campaign.service.name,
       serviceProblem: campaign.service.problemSolved,
       // FR-DD-01 — the brain contributes to the search strategy.
@@ -243,6 +267,7 @@ export async function runJob(options: StartJobOptions): Promise<void> {
     let completed = 0;
     let qualified = 0;
     let failed = 0;
+    let excluded = 0;
     let firstReadyAt: Date | null = null;
 
     await mapWithConcurrency(merged, CONCURRENCY[campaign.qualityMode], async candidate => {
@@ -255,8 +280,15 @@ export async function runJob(options: StartJobOptions): Promise<void> {
           jobId,
           candidate,
           context,
+          activeRules,
           simulated: simulated || candidate.companyName.startsWith('[SIMULATED]'),
         });
+
+        // A rule may exclude a candidate outright; it produced no lead.
+        if (outcome.excluded) {
+          excluded += 1;
+          return;
+        }
 
         completed += 1;
         if (outcome.qualified) qualified += 1;
@@ -297,7 +329,7 @@ export async function runJob(options: StartJobOptions): Promise<void> {
     );
 
     jobLog.info(
-      { completed, qualified, failed, durationMs: Date.now() - startedAt, simulated },
+      { completed, qualified, failed, excluded, durationMs: Date.now() - startedAt, simulated },
       'Generation job finished',
     );
   } catch (error) {
@@ -324,12 +356,31 @@ async function persistLead(input: {
   jobId: string;
   candidate: DiscoveredCandidate & { canonicalKey: string; sourceCount: number };
   context: Parameters<typeof assess>[1];
+  activeRules: ActiveRule[];
   simulated: boolean;
-}): Promise<{ qualified: boolean }> {
+}): Promise<{ qualified: boolean; excluded: boolean }> {
   const prisma = getPrisma();
   const { candidate } = input;
 
   const assessment = assess(candidate, input.context);
+
+  // BRD 7.13 — accepted rules shape this run's scoring. They are applied here,
+  // as the score is first computed, and never retroactively: a score already
+  // recorded stays as the AI predicted it, which is the whole basis for
+  // measuring accuracy later.
+  const adjustment = applyRulesToCandidate(candidate, input.activeRules);
+
+  if (adjustment.excluded) {
+    return { qualified: false, excluded: true };
+  }
+
+  if (adjustment.delta !== 0) {
+    assessment.scoreInput.customerFit = {
+      ...assessment.scoreInput.customerFit,
+      value: Math.min(1, Math.max(0, assessment.scoreInput.customerFit.value + adjustment.delta)),
+    };
+  }
+
   const score = computeScore(assessment.scoreInput);
 
   const lead = await prisma.lead.upsert({
@@ -367,7 +418,8 @@ async function persistLead(input: {
       scoreComponents: asJson({ factors: score.factors, blocked: score.qualificationBlockedReason }),
       whyThisLead: score.whyThisLead,
       strongSignals: asJson(score.strongSignals),
-      weakSignals: asJson(score.weakSignals),
+      weakSignals: asJson([...score.weakSignals, ...adjustment.reasons]),
+      appliedRuleIds: asJson(adjustment.appliedRuleIds),
       pipelineStage: 'DONE',
       isSimulated: input.simulated,
       completedAt: new Date(),
@@ -384,7 +436,8 @@ async function persistLead(input: {
       scoreComponents: asJson({ factors: score.factors, blocked: score.qualificationBlockedReason }),
       whyThisLead: score.whyThisLead,
       strongSignals: asJson(score.strongSignals),
-      weakSignals: asJson(score.weakSignals),
+      weakSignals: asJson([...score.weakSignals, ...adjustment.reasons]),
+      appliedRuleIds: asJson(adjustment.appliedRuleIds),
       pipelineStage: 'DONE',
       isSimulated: input.simulated,
       completedAt: new Date(),
@@ -451,7 +504,7 @@ async function persistLead(input: {
     },
   });
 
-  return { qualified: score.qualificationStatus === 'QUALIFIED' };
+  return { qualified: score.qualificationStatus === 'QUALIFIED', excluded: false };
 }
 
 async function finish(jobId: string, status: 'COMPLETED' | 'PARTIAL', note?: string | null): Promise<void> {

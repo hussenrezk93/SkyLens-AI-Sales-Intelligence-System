@@ -466,6 +466,72 @@ is exactly the noise BR-10 keeps out of the learning engine.
 Completing a session emits **learning signals, never rules** (BR-10). Turning repeated
 signals into patterns an Admin can accept is Part 9.
 
+### Learning engine
+
+| Method | Path | Permission | Description |
+|---|---|---|---|
+| `GET` | `/learning/summary` | `learning:view` | Signal counts, the pattern ladder, pending decisions |
+| `GET` | `/learning/insights` | `learning:view` | Patterns (`?reviewableOnly=true` for what an Admin can act on) |
+| `GET` | `/learning/insights/:insightId` | `learning:view` | One pattern with the signals behind it |
+| `GET` | `/learning/signals` | `learning:view` | Raw signals |
+| `POST` | `/learning/insights/:insightId/decision` | `learning:decide` | Accept or ignore |
+| `POST` | `/learning/insights/:insightId/revert` | `learning:decide` | Reverse a decision |
+| `POST` | `/learning/recompute` | `learning:decide` | Re-aggregate every cluster |
+
+Everyone reads; only an Admin decides (BRD 5).
+
+#### The ladder
+
+Feedback becomes a **signal**. Signals about the same subject accumulate into a
+**pattern**, which climbs as evidence arrives:
+
+| Stage | Default bar | Meaning |
+|---|---|---|
+| `NEW_SIGNAL` | — | Recorded. Proposes nothing. |
+| `EMERGING_PATTERN` | 3 signals, 0.4 confidence | The same observation is starting to repeat |
+| `STRONG_PATTERN` | 5 signals, 0.6 confidence | Enough for a confident recommendation |
+| `CONFIRMED_INSIGHT` | 8 signals, 0.7 confidence | Ready for an Admin to decide |
+
+Both repetition **and** confidence are required — twenty low-confidence signals stay at
+`NEW_SIGNAL`. Thresholds are configurable through `LEARNING_THRESHOLDS_JSON`; BRD 16
+leaves the numbers to technical design, so treat the defaults as a starting calibration.
+
+#### Governance (BR-10, BR-11, AC-13)
+
+**Only a `CONFIRMED_INSIGHT` can be accepted.** Anything earlier returns `CONFLICT` with
+what is still missing. An Admin can *ignore* at any stage — refusing advice needs no
+evidence — and can accept while overriding what the rule does, since the evidence can be
+sound while the proposed weight is too aggressive.
+
+**Only an accepted rule affects anything.** Nothing else influences search or scoring,
+however confident the engine is. Once decided, more signals keep accumulating on the
+pattern but never resurrect it for a second decision. A decision can be reverted, because
+governance that is a one-way door is not governance.
+
+#### What an accepted rule does
+
+Rules are resolved **when a generation job starts**, never stored on the campaign — so a
+rule accepted today applies to the next run, and a rule revoked stops applying at once.
+
+| Action | Effect |
+|---|---|
+| `EXCLUDE` | Added to the discovery exclusion terms, and drops matching candidates |
+| `DEPRIORITISE` / `PRIORITISE` | Moves Customer Fit by `weightDelta`, and the reason is recorded in the lead's weak signals |
+| `ADD_SEARCH_TERM` | Widens the discovery query only |
+
+Two limits hold by design (BRD 7.13):
+
+- **Historical scores are never recomputed.** A rule shapes a score as it is first
+  computed and never afterwards, because the original prediction is the whole basis for
+  measuring accuracy later.
+- **The Company Brain is never rewritten.** The tenant's own description of itself
+  is theirs; learning proposes rules beside it, not edits to it.
+
+A rule never fires on a field no source established — an exclusion on `industry: retail`
+does not match a candidate whose industry is unknown (BR-05). And a contact-quality
+cluster never proposes excluding a segment: nobody answering the phone says something
+about the data, not about whether the segment is worth selling to.
+
 ### Budget
 
 | Method | Path | Permission | Description |
@@ -748,7 +814,7 @@ npm.cmd run test:unit     # pure logic only, no database, ~1s
 npm.cmd run test:coverage # with a line/branch/function report
 ```
 
-**272 tests pass**, at roughly 95% line and 82% branch coverage.
+**297 tests pass**, at roughly 95% line and 82% branch coverage.
 
 The suite is in two layers. **Unit tests** cover pure logic with no database or network —
 password hashing, tokens, the permission matrix, tenant scoping, scoring, candidate
@@ -788,6 +854,6 @@ place worth attention.
 - [x] **Part 6 — Lead generation pipeline**: async jobs, progressive results, scoring, retry
 - [x] **Part 7 — Lead list, details and sales copilot**: filters, printing, explainability, copilot
 - [x] **Part 8 — Outcomes and adaptive feedback**: outcome lifecycle, adaptive agent, learning signals
-- [ ] Part 9 — Learning engine
+- [x] **Part 9 — Learning engine**: pattern aggregation, Admin governance, accepted rules applied
 - [ ] Part 10 — Dashboard and KPIs
 - [ ] Part 11 — API documentation and handoff

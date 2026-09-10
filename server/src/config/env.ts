@@ -74,6 +74,10 @@ const schema = z.object({
    * invented businesses as real by accident.
    */
   ALLOW_SIMULATED_DISCOVERY: booleanish.default(false),
+
+  // --- Learning (BRD 7.13; BRD 16 leaves the numbers to design) ------------
+  /** JSON map of pattern stage to { minSignals, minConfidence }. */
+  LEARNING_THRESHOLDS_JSON: z.string().optional(),
 });
 
 export type AppEnv = z.infer<typeof schema>;

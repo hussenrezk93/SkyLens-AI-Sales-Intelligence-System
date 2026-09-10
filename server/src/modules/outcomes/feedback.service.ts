@@ -3,6 +3,7 @@ import { childLogger } from '../../core/logger.js';
 import { getPrisma } from '../../db/prisma.js';
 import { asJson, asJsonArray, asJsonObject } from '../../db/json.js';
 import { runAi } from '../../ai/run.js';
+import { aggregateCluster } from '../learning/learning.service.js';
 import {
   classificationSchema,
   questionPlanSchema,
@@ -529,6 +530,20 @@ async function completeSession(companyId: string, sessionId: string, userId: str
       },
     });
   });
+
+  // BRD 7.13 — fold the new signals into their patterns. Outside the
+  // transaction and never fatal: the feedback is already saved, and failing to
+  // re-aggregate must not lose it.
+  for (const signal of classification.signals) {
+    try {
+      await aggregateCluster(companyId, signal.signalType, signal.subject);
+    } catch (error) {
+      log.error(
+        { err: error, companyId, subject: signal.subject },
+        'Failed to aggregate a learning cluster; the signal is stored and will be picked up by a recompute',
+      );
+    }
+  }
 
   log.info(
     {
