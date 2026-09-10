@@ -206,8 +206,17 @@ that user.
 
 ## Endpoints
 
-All paths below are relative to `API_PREFIX`, which defaults to `/api/v1` — so `/health`
-is served at `/api/v1/health`.
+> **Start here instead:** with the server running, open
+> **http://127.0.0.1:3001/api/v1/docs** — every endpoint, its schemas and a working
+> "Try it" button, generated from the same Zod schemas the routes validate against. The
+> raw contract is at `/api/v1/openapi.json`.
+>
+> Both are public and need no token: a readiness probe has no credentials, and the person
+> who most needs the contract is the frontend developer who has not written the sign-in
+> screen yet.
+
+The tables below summarise the same surface. All paths are relative to `API_PREFIX`,
+which defaults to `/api/v1` — so `/health` is served at `/api/v1/health`.
 
 ### Health
 
@@ -782,7 +791,38 @@ mistake for real:
 It exists so the pipeline, scoring and the sales workflow can be built and tested before
 source credentials exist. Do not run a pilot on it.
 
-### AI provider
+### API contract
+
+`server/src/docs/openapi.ts` builds an OpenAPI 3.1 document from the **same Zod schemas
+the routes validate against**, so the contract and the enforcement cannot disagree — a
+change to a schema changes the docs in the same commit.
+
+That still leaves the gap every hand-maintained spec falls into: an endpoint added and
+the docs forgotten. So `docs.test.ts` compares the document against the router Express
+actually has mounted, **in both directions** — an undocumented endpoint and a documented
+endpoint that does not exist both fail the suite. Documentation that can go stale
+silently is worse than none, because it is trusted.
+
+Generating types for the frontend:
+
+```powershell
+npx.cmd openapi-typescript http://127.0.0.1:3001/api/v1/openapi.json -o src/api-types.ts
+```
+
+### One ordering constraint to know
+
+Feature routers are mounted without a path and most call `router.use(requireAuth)`, so
+every request walks through their middleware until one matches a route. **Public
+endpoints must therefore be mounted first**, which is why `routes.ts` puts health and
+docs at the top. A test asserts they stay reachable, so the ordering cannot be broken
+silently.
+
+One consequence is deliberate: an unauthenticated request to a path that does not exist
+gets 401 rather than 404, because it is refused before anything decides the path is
+unknown. That is the safer way round — it tells an anonymous caller nothing about which
+paths are real.
+
+## AI provider
 
 BRD section 12 requires the provider and model to stay configurable, so nothing above
 `server/src/ai/providers/` knows which vendor is in play. `AI_PROVIDER` selects one:
@@ -854,7 +894,7 @@ npm.cmd run test:unit     # pure logic only, no database, ~1s
 npm.cmd run test:coverage # with a line/branch/function report
 ```
 
-**317 tests pass**, at roughly 95% line and 82% branch coverage.
+**333 tests pass**, at roughly 95% line and 82% branch coverage.
 
 The suite is in two layers. **Unit tests** cover pure logic with no database or network —
 password hashing, tokens, the permission matrix, tenant scoping, scoring, candidate
@@ -896,4 +936,7 @@ place worth attention.
 - [x] **Part 8 — Outcomes and adaptive feedback**: outcome lifecycle, adaptive agent, learning signals
 - [x] **Part 9 — Learning engine**: pattern aggregation, Admin governance, accepted rules applied
 - [x] **Part 10 — Dashboard and KPIs**: the five BRD 7.14 domains and the headline accuracy KPI (metrics only; presentation awaits the frontend design)
-- [ ] Part 11 — API documentation and handoff
+- [x] **Part 11 — API documentation**: OpenAPI 3.1 generated from the schemas, checked against the router
+
+**The MVP backend is complete.** What remains is the frontend, and the source connectors
+BRD section 16 defers to technical design.
