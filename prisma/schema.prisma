@@ -605,6 +605,10 @@ model CampaignLead {
   appliedRuleIds      Json                @default("[]") @map("applied_rule_ids_json")
 
   pipelineStage       GenerationStage     @default(QUEUED) @map("pipeline_stage")
+  /// BR-05 — true when this lead came from the simulation driver rather than a
+  /// real source. Fabricated businesses must never be presentable as real, so
+  /// the marker is a queryable column and not a note buried in a JSON blob.
+  isSimulated         Boolean             @default(false) @map("is_simulated")
   generatedAt         DateTime            @default(now()) @map("generated_at")
   completedAt         DateTime?           @map("completed_at")
   lastContactedAt     DateTime?           @map("last_contacted_at")
@@ -728,6 +732,8 @@ model GenerationJob {
   /// rather than hiding it (BRD 10).
   errorMessage      String?             @map("error_message") @db.Text
   attempt           Int                 @default(1)
+  /// True when this run used the simulation driver (see CampaignLead.isSimulated).
+  isSimulated       Boolean             @default(false) @map("is_simulated")
   /// Guards against a double-submitted Generate press creating two jobs.
   idempotencyKey    String?             @unique @map("idempotency_key") @db.VarChar(120)
   createdAt         DateTime            @default(now()) @map("created_at")
@@ -760,7 +766,10 @@ model SourceRun {
   durationMs     Int?            @map("duration_ms")
 
   job       GenerationJob   @relation(fields: [jobId], references: [id], onDelete: Cascade)
-  connector SourceConnector @relation(fields: [connectorId], references: [id], onDelete: Restrict)
+  /// Cascade, not Restrict: a source run is audit history for one tenant, so it
+  /// dies with that tenant. Restrict made deleting a company impossible, because
+  /// the cascade reached its connectors while their runs still referenced them.
+  connector SourceConnector @relation(fields: [connectorId], references: [id], onDelete: Cascade)
   evidence  LeadEvidence[]
 
   @@index([jobId, status])

@@ -316,6 +316,49 @@ it is a rolling average of what this tenant's completed leads actually cost. AC-
 requires that distinction to be visible, so show `approximate` in the UI rather than
 presenting a seeded guess as a measurement.
 
+### Lead generation
+
+| Method | Path | Permission | Description |
+|---|---|---|---|
+| `POST` | `/campaigns/:campaignId/generate` | `leads:generate` | Start a run. Returns **202** with the job |
+| `GET` | `/campaigns/:campaignId/jobs` | `campaign:view` | This campaign's recent jobs |
+| `GET` | `/jobs/:jobId` | `campaign:view` | Live progress: stage, X/Y ready, ETA |
+| `POST` | `/jobs/:jobId/retry` | `leads:generate` | Retry Remaining — continues the same job |
+| `POST` | `/jobs/:jobId/stop` | `leads:generate` | Stop a run; finished leads are kept |
+| `GET` | `/jobs/:jobId/source-runs` | `campaign:view` | What each connector was asked and returned |
+
+`POST /generate` returns immediately (202) and the work runs detached, because FR-GN-04
+requires finished leads to be visible while the rest are still processing. Poll
+`GET /jobs/:jobId`:
+
+```json
+{
+  "data": {
+    "status": "RUNNING", "stage": "ENRICHMENT",
+    "stageOrder": ["QUEUED","DISCOVERY","ENRICHMENT","VERIFICATION","SCORING","FINALIZING","DONE"],
+    "progress": { "ready": 7, "total": 20, "discovered": 24, "qualified": 3, "failed": 0, "percent": 35 },
+    "estimatedSecondsRemaining": 41,
+    "firstLeadReadyAt": "2026-09-10T10:46:50.593Z",
+    "simulated": true,
+    "canRetryRemaining": false
+  }
+}
+```
+
+`estimatedSecondsRemaining` is **null** until the job's own pace can be measured — an
+estimate made before the run started says nothing about how the sources are responding
+today, so no number is offered rather than a misleading one.
+
+Pass `idempotencyKey` in the body so a double-clicked Generate returns the original job
+instead of starting — and paying for — a second run. A second press while one is running
+is refused with `CONFLICT`.
+
+**Interruptions (FR-GN-06, AC-16).** Stopping a job, or losing the process mid-run, leaves
+it `PARTIAL` with `canRetryRemaining: true`. Retry continues *the same job* rather than
+starting a new one, so finished leads are never generated or paid for twice. On startup
+the server marks jobs that were still `RUNNING` as `PARTIAL`, since their completed leads
+are already durable.
+
 ### Budget
 
 | Method | Path | Permission | Description |
@@ -451,6 +494,61 @@ fetched by id are re-checked with `assertTenantOwned`. A cross-tenant reference 
 **404, not 403** — confirming that an id exists but belongs to someone else is itself a
 leak. `server/src/modules/auth/auth.test.ts` proves this with two real tenants (AC-18).
 
+### Lead generation pipeline
+
+`POST /campaigns/:id/generate` is the only way generation starts (BR-12, FR-CA-05).
+Nothing runs on a schedule.
+
+```
+Discovery  →  merge duplicates  →  Enrichment  →  Verification  →  Scoring  →  Finalizing
+ (per connector)   (BR-13)          (assess)      (evidence)      (BRD 7.6)
+```
+
+The runner is in-process with bounded concurrency (3, 5 or 8 candidates at a time
+depending on quality mode). That is the right size for the MVP — internal use, one node,
+jobs measured in minutes — and the boundary is deliberately narrow so moving to a durable
+queue later replaces the scheduler, not the pipeline. What it does not survive is a
+process restart mid-job, which is why progress is written per lead and why interrupted
+jobs are recovered as `PARTIAL` on startup.
+
+**Scoring** applies the BRD 7.6 weights exactly — Customer Fit 30%, Evidence of Need 25%,
+Campaign/Location Fit 15%, Verification Quality 15%, Contactability 10%, Information
+Freshness 5% — and every lead carries the full per-factor breakdown, strong and weak
+signals, and a "Why this Lead" sentence (AC-07). No role can edit a score (BR-02).
+
+FR-VF-06 is a **gate**, not a weight: without a verified core identity and at least one
+piece of campaign-linked evidence, a lead stays in Review however high it scores.
+
+**Identity and history.** A business is one `leads` row per tenant, keyed by registrable
+domain where one exists and by normalised name plus location otherwise. Duplicates inside
+a job merge into one candidate pooling what each source knew (BR-13); the same business
+found by a later campaign reuses its identity, which is what makes "previously contacted"
+context possible (BR-03, AC-08).
+
+**Source failure never fabricates.** A connector that fails is recorded as a failed Source
+Run, its error is stored on the connector, and the job continues with the remaining
+sources (FR-DD-06, BRD 10).
+
+### Simulated discovery — read this before demoing
+
+No real source driver ships yet: BRD section 16 leaves the choice of connectors to
+technical design, and guessing an API would be worse than leaving the seam visible.
+`server/src/modules/generation/drivers/` defines the `SourceDriver` interface and a
+registry; implementing one and registering it is the entire integration.
+
+Until then, discovery uses the **simulation driver**, which fabricates companies. There is
+a real tension with BR-05 here, and it is resolved by making fabricated data impossible to
+mistake for real:
+
+- Every company is named `[SIMULATED] …`, so it is obvious in a list, an export or a print.
+- Every row carries `is_simulated` in the database and `simulated: true` in the API.
+- Its evidence has no source URL, so it can never satisfy the FR-VF-06 verification gate —
+  **a simulated lead can never reach Qualified.**
+- It is refused in production unless `ALLOW_SIMULATED_DISCOVERY=true` is set deliberately.
+
+It exists so the pipeline, scoring and the sales workflow can be built and tested before
+source credentials exist. Do not run a pilot on it.
+
 ### AI provider
 
 BRD section 12 requires the provider and model to stay configurable, so nothing above
@@ -517,9 +615,10 @@ The suite needs a live database — it creates its own tenants and fixtures and 
 them afterwards, so it never touches seeded rows. AI-dependent paths run against the mock
 provider, so no test makes a network call or costs money.
 
-64 tests currently pass, covering the HTTP foundation, authentication, cross-tenant
+89 tests currently pass, covering the HTTP foundation, authentication, cross-tenant
 isolation (AC-18), the permission matrix, the Company Brain, AI usage accounting,
-campaign setup and budget cap enforcement (BR-15).
+campaign setup, budget cap enforcement (BR-15), and the generation pipeline —
+de-duplication, scoring, the verification gate, interruption and retry.
 
 ---
 
@@ -530,7 +629,7 @@ campaign setup and budget cap enforcement (BR-15).
 - [x] **Part 3 — Auth & tenant isolation**: JWT sessions, refresh rotation, permissions
 - [x] **Part 4 — Company Brain & services**: AI provider layer, brain CRUD, AI structuring
 - [x] **Part 5 — Campaigns, budget and cost estimation**: campaign setup, connectors, Budget-to-Leads, cap enforcement
-- [ ] Part 6 — Lead generation pipeline (discovery → enrichment → verification → scoring)
+- [x] **Part 6 — Lead generation pipeline**: async jobs, progressive results, scoring, retry
 - [ ] Part 7 — Lead list, details and sales copilot
 - [ ] Part 8 — Outcomes and adaptive feedback
 - [ ] Part 9 — Learning engine

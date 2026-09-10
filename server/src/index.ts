@@ -2,6 +2,7 @@ import { createApp } from './app.js';
 import { env } from './config/env.js';
 import { logger } from './core/logger.js';
 import { disconnectDatabase } from './db/prisma.js';
+import { recoverOrphanedJobs } from './modules/generation/job-runner.js';
 
 /**
  * Process entry point: boots the HTTP server and shuts it down cleanly so that
@@ -14,6 +15,13 @@ const server = app.listen(env.PORT, env.HOST, () => {
     { host: env.HOST, port: env.PORT, apiPrefix: env.API_PREFIX },
     `SkyLens AI Sales API listening on http://${env.HOST}:${env.PORT}${env.API_PREFIX}`,
   );
+
+  // AC-16 - a job that was mid-run when the process died would otherwise sit at
+  // RUNNING forever and could never be retried. Its completed leads are already
+  // durable, so it becomes PARTIAL and Retry Remaining can pick it up.
+  void recoverOrphanedJobs().catch(error => {
+    logger.error({ err: error }, 'Failed to recover interrupted generation jobs');
+  });
 });
 
 server.on('error', error => {

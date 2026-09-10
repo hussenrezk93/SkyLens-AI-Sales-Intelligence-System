@@ -66,6 +66,14 @@ const schema = z.object({
   // --- Estimation (BRD 7.3: the default average cost must be adjustable) ---
   /** JSON map of quality mode to { costPerLead, secondsPerLead }. */
   ESTIMATION_DEFAULTS_JSON: z.string().optional(),
+
+  // --- Discovery -----------------------------------------------------------
+  /**
+   * BR-05 — permits the simulation driver in production. Off by default: the
+   * companies it produces are fabricated, and a product must never present
+   * invented businesses as real by accident.
+   */
+  ALLOW_SIMULATED_DISCOVERY: booleanish.default(false),
 });
 
 export type AppEnv = z.infer<typeof schema>;
