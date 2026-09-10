@@ -125,8 +125,8 @@ connection is down.
 the deployable output.
 
 The generated Prisma client lands in `server/src/generated/prisma` and is **not**
-committed — run `npm run prisma:generate` after cloning (`npm run build:server` does it
-for you).
+committed. `npm install` regenerates it through a `postinstall` hook, so a fresh clone
+works with no extra step; run `npm run prisma:generate` by hand after changing the schema.
 
 ---
 
@@ -598,10 +598,18 @@ real rates with `AI_PRICING_JSON` before running OpenAI in production.
 
 ### Known issues
 
-- `npm audit` reports two high-severity advisories in the Prisma **CLI's** dependencies
-  (`@prisma/config` → `deepmerge-ts`, and the bundled `mysql2`, which this project does
-  not use). Neither ships in the API runtime. The published fix is a downgrade to Prisma
-  6, which would be a larger regression than the exposure.
+- `npm audit` reports two high-severity advisories, in `mysql2` and in
+  `@prisma/config` → `deepmerge-ts`. Both reach the **production** tree, because
+  `@prisma/client` depends on the `prisma` CLI package — so `--omit=dev` does not hide
+  them, and it would be wrong to call them dev-only.
+
+  Neither is loaded at runtime. Booting the app and inspecting the module cache shows
+  `pg` loaded and `mysql2`, `@prisma/config` and `deepmerge-ts` absent: the app passes
+  the Postgres driver adapter explicitly, so the MySQL client is never reached, and
+  `@prisma/config` only runs when the CLI reads `prisma.config.ts`.
+
+  The published fix is a downgrade to Prisma 6, a larger regression than an exposure
+  that cannot be executed. Re-check when Prisma releases a patched 7.x.
 - Prisma is pinned to `7.10.0`. npm's `latest` tag currently resolves to an `8.0.0`
   release candidate; do not let a lockfile refresh drag the project onto it.
 
