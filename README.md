@@ -466,6 +466,46 @@ is exactly the noise BR-10 keeps out of the learning engine.
 Completing a session emits **learning signals, never rules** (BR-10). Turning repeated
 signals into patterns an Admin can accept is Part 9.
 
+### Dashboard and KPIs
+
+| Method | Path | Permission | Description |
+|---|---|---|---|
+| `GET` | `/dashboard` | `dashboard:view` | All five BRD 7.14 domains |
+| `GET` | `/dashboard/accuracy` | `dashboard:view` | The headline KPI with the counts behind it |
+
+Both accept `?from=`, `?to=`, `?campaignId=` and `?includeSimulated=`.
+
+> **Deliberately minimal.** The metric *definitions* come from the BRD and do not depend
+> on presentation, so they are computed here. Anything shaped by a design — time buckets
+> for charts, drill-downs, per-card grouping — is left until that design exists.
+
+Domains: `generation`, `sales`, `quality`, `learning` and `aiUsage`. BRD 5 gives Sales a
+limited budget view, so `aiUsage` is `null` for a sales user and populated for an Admin.
+
+Simulated leads are **excluded by default** (BR-05): fabricated data must not move a KPI.
+`range.includesSimulated` always states which way it was computed.
+
+#### The headline KPI (AC-14)
+
+```
+Sales-Validated Lead Accuracy
+  = AI-qualified leads sales confirmed were a suitable fit
+  ÷ AI-qualified leads that were actually reviewed for fit          target ≥ 75%
+```
+
+The denominator is the whole metric. Three consequences worth knowing:
+
+- **A generated lead nobody called is not a failure.** It is excluded, and reported
+  separately as `notYetReviewed`.
+- **A lead nobody could reach is not counted at all.** `NO_ANSWER` and `COULD_NOT_REACH`
+  are not fit reviews — nobody judged whether it was the right company (BR-08).
+- **Only `WRONG_FIT` counts against accuracy.** Losing on price or timing means the
+  targeting was right and the deal failed for another reason.
+
+With nothing reviewed yet the value is **`null`, not `0`** — a fresh pilot showing 0%
+would read as failure rather than absence. Every rate carries its `numerator` and
+`denominator` so the arithmetic is checkable, and the response carries the definition.
+
 ### Learning engine
 
 | Method | Path | Permission | Description |
@@ -814,7 +854,7 @@ npm.cmd run test:unit     # pure logic only, no database, ~1s
 npm.cmd run test:coverage # with a line/branch/function report
 ```
 
-**297 tests pass**, at roughly 95% line and 82% branch coverage.
+**317 tests pass**, at roughly 95% line and 82% branch coverage.
 
 The suite is in two layers. **Unit tests** cover pure logic with no database or network —
 password hashing, tokens, the permission matrix, tenant scoping, scoring, candidate
@@ -855,5 +895,5 @@ place worth attention.
 - [x] **Part 7 — Lead list, details and sales copilot**: filters, printing, explainability, copilot
 - [x] **Part 8 — Outcomes and adaptive feedback**: outcome lifecycle, adaptive agent, learning signals
 - [x] **Part 9 — Learning engine**: pattern aggregation, Admin governance, accepted rules applied
-- [ ] Part 10 — Dashboard and KPIs
+- [x] **Part 10 — Dashboard and KPIs**: the five BRD 7.14 domains and the headline accuracy KPI (metrics only; presentation awaits the frontend design)
 - [ ] Part 11 — API documentation and handoff
