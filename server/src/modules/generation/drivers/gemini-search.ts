@@ -1,4 +1,4 @@
-import { GoogleGenAI } from '@google/genai';
+import { ApiError, GoogleGenAI } from '@google/genai';
 import { z } from 'zod';
 import { env } from '../../../config/env.js';
 import type { GenerateContentResponse } from '@google/genai';
@@ -152,6 +152,36 @@ export function toCandidate(value: z.infer<typeof candidateSchema>, domains: Set
   };
 }
 
+/**
+ * Turns a failed call into a sentence someone can act on.
+ *
+ * The raw errors are a JSON blob from Google or a bare "fetch failed", and a
+ * job that failed with only "every source failed" left the person looking at
+ * it to go and dig. The three causes that actually happen each have one fix,
+ * so name the fix.
+ */
+export function explainSearchFailure(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 429) {
+      return 'Google Search quota exceeded (429). Grounded search needs billing enabled on the Gemini API key, or the quota to reset.';
+    }
+    if (error.status === 401 || error.status === 403) {
+      return `Google rejected the Gemini API key (${error.status}). Check GEMINI_API_KEY.`;
+    }
+    return `Google Search returned an error (${error.status}): ${error.message.slice(0, 200)}`;
+  }
+
+  // Undici reports an unreachable host as a TypeError with this message and the
+  // real reason in `cause`. It fails in milliseconds, before any request leaves
+  // the machine - typically a sandboxed process with outbound network blocked.
+  if (error instanceof TypeError && /fetch failed/i.test(error.message)) {
+    const cause = (error as TypeError & { cause?: { code?: string } }).cause?.code;
+    return `Could not reach Google${cause ? ` (${cause})` : ''}. The server has no outbound network access - check a firewall, proxy or sandbox.`;
+  }
+
+  return error instanceof Error ? error.message : String(error);
+}
+
 /** Live discovery through Gemini's Google Search grounding tool. */
 export class GeminiSearchDriver implements SourceDriver {
   readonly provider = 'WEB_SEARCH' as const;
@@ -188,7 +218,8 @@ export class GeminiSearchDriver implements SourceDriver {
     for (let offset = 0; offset < requested && requestsMade < maxCalls; offset += perCall) {
       const batchSize = Math.min(perCall, requested - offset);
       const alreadyFound = candidates.map(candidate => candidate.companyName);
-      const response = await this.#client.models.generateContent({
+      const response = await this.#client.models
+        .generateContent({
         model,
         contents: [{ role: 'user', parts: [{ text: this.#prompt(query, batchSize, alreadyFound) }] }],
         config: {
@@ -199,7 +230,10 @@ export class GeminiSearchDriver implements SourceDriver {
           responseJsonSchema: z.toJSONSchema(responseSchema, { io: 'output' }),
           maxOutputTokens: env.AI_MAX_OUTPUT_TOKENS,
         },
-      });
+      })
+        .catch((error: unknown) => {
+          throw new Error(explainSearchFailure(error), { cause: error });
+        });
 
       requestsMade += 1;
       const groundedQueries = response.candidates?.reduce(

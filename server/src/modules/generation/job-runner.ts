@@ -184,6 +184,7 @@ export async function runJob(options: StartJobOptions): Promise<void> {
     let searchCalls = 0;
     let simulated = false;
     let successfulSources = 0;
+    const sourceErrors: string[] = [];
 
     for (const source of activeSources) {
       if (token.cancelled) break;
@@ -243,6 +244,7 @@ export async function runJob(options: StartJobOptions): Promise<void> {
         // continues with what is left. It is never papered over with invented
         // results, and it never kills the whole job.
         const message = error instanceof Error ? error.message : String(error);
+        sourceErrors.push(`${connector.provider}: ${message}`);
         jobLog.warn({ connectorId: connector.id, err: error }, 'Source failed; continuing with the others');
 
         await Promise.all([
@@ -266,7 +268,13 @@ export async function runJob(options: StartJobOptions): Promise<void> {
     }
 
     if (successfulSources === 0) {
-      await fail(jobId, 'Every configured discovery source failed. Check source errors, credentials and quota.');
+      // The job's own message carries the reason. Before, it said only that
+      // every source failed, and the cause sat in the source-run log where the
+      // person looking at the failed job had to go and find it.
+      await fail(
+        jobId,
+        `Every configured discovery source failed. ${sourceErrors.join(' | ') || 'Check source errors, credentials and quota.'}`.slice(0, 2000),
+      );
       return;
     }
 

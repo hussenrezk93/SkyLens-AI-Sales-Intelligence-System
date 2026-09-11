@@ -312,7 +312,9 @@ describe('Lead generation pipeline', () => {
 
     assert.equal(job.status, 'FAILED');
     assert.match(job.errorMessage ?? '', /every configured discovery source failed/i);
-    assert.match(job.errorMessage ?? '', /quota/i, 'the message should point at the likely cause');
+    // The job's own message names the source and its reason, so nobody has to
+    // dig through the source-run log to learn why.
+    assert.match(job.errorMessage ?? '', /WEB_SEARCH: You exceeded your current quota \(429\)/);
 
     const leads = await prisma.campaignLead.count({ where: { campaignId: created.body.data.id } });
     assert.equal(leads, 0, 'a failed discovery must not produce a single lead');

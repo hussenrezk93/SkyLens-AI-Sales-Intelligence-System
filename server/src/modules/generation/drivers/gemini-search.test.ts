@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test, { describe } from 'node:test';
 import type { GenerateContentResponse } from '@google/genai';
-import { groundedDomains, isGrounded, toCandidate } from './gemini-search.js';
+import { explainSearchFailure, groundedDomains, isGrounded, toCandidate } from './gemini-search.js';
 
 /**
  * The live discovery source's defence against invented companies.
@@ -95,5 +95,30 @@ describe('gemini search grounding', () => {
   test('private and local addresses never reach the database', () => {
     const local = { ...raw([{ sourceUrl: 'https://ahram.org.eg/story' }]), website: 'http://192.168.1.10' };
     assert.equal(toCandidate(local, new Set(['ahram.org.eg'])), null);
+  });
+});
+
+describe('explaining a failed search', () => {
+  test('a quota error says billing, not just a status code', async () => {
+    const { ApiError } = await import('@google/genai');
+    const message = explainSearchFailure(new ApiError({ message: '{"error":{"code":429}}', status: 429 }));
+
+    assert.match(message, /quota exceeded \(429\)/i);
+    assert.match(message, /billing/i);
+  });
+
+  test('a rejected key points at the key', async () => {
+    const { ApiError } = await import('@google/genai');
+    assert.match(explainSearchFailure(new ApiError({ message: 'denied', status: 403 })), /GEMINI_API_KEY/);
+  });
+
+  test('an unreachable network says so, with the underlying code', () => {
+    // What a sandboxed server produced: "fetch failed" in 85 ms, no request
+    // ever sent. The raw message gave no hint that the network was the problem.
+    const error = Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
+    const message = explainSearchFailure(error);
+
+    assert.match(message, /could not reach google \(ECONNREFUSED\)/i);
+    assert.match(message, /network/i);
   });
 });
