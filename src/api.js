@@ -155,6 +155,9 @@ export const api = {
   company: () => request('/company'),
   readiness: () => request('/company/readiness'),
   brain: () => request('/company/brain'),
+  saveBrain: body => request('/company/brain', { method: 'PUT', body }),
+  // FR-CB-05: writes only the `structured` slot, never the user's own input.
+  structureBrain: () => request('/company/brain/structure', { method: 'POST', body: {} }),
   services: () => request('/services'),
   connectors: () => request('/connectors'),
 

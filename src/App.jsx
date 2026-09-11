@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import './style.css';
 import { api, getSession, login, logout, onSessionChange } from './api.js';
 import { Badge, Button, ErrorNote, Field, Input } from './ui.jsx';
+import Brain from './views/Brain.jsx';
 import Dashboard from './views/Dashboard.jsx';
 import Campaigns from './views/Campaigns.jsx';
 import Leads from './views/Leads.jsx';
@@ -21,6 +22,7 @@ import Budget from './views/Budget.jsx';
 
 const NAV = [
   { id: 'dashboard', label: 'Dashboard', permission: 'dashboard:view' },
+  { id: 'brain', label: 'Company Brain', permission: 'brain:view' },
   { id: 'campaigns', label: 'Campaigns', permission: 'campaign:view' },
   { id: 'leads', label: 'Leads', permission: 'lead:view' },
   { id: 'learning', label: 'Learning', permission: 'learning:view' },
@@ -85,6 +87,7 @@ function App() {
 
       <main className="mx-auto max-w-7xl px-6 py-6">
         {view === 'dashboard' && <Dashboard />}
+        {view === 'brain' && <Brain />}
         {view === 'campaigns' && <Campaigns onOpenLeads={openLeads} />}
         {view === 'leads' && <Leads campaignId={campaignFilter} onClearCampaign={() => setCampaignFilter(null)} />}
         {view === 'learning' && <Learning />}
