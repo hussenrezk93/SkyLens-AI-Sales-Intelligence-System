@@ -49,6 +49,42 @@ describe('production readiness', () => {
     }
   });
 
+  test('a Gemini deployment without a key is refused', () => {
+    const mutable = env as Record<string, unknown>;
+    const original = { AI_PROVIDER: mutable.AI_PROVIDER, GEMINI_API_KEY: mutable.GEMINI_API_KEY };
+
+    try {
+      Object.assign(mutable, { AI_PROVIDER: 'gemini', GEMINI_API_KEY: undefined });
+      const problem = productionReadinessProblems().find(item => item.setting === 'GEMINI_API_KEY');
+
+      assert.ok(problem, 'gemini without a key must not pass');
+      assert.match(problem.fix, /aistudio\.google\.com/);
+    } finally {
+      Object.assign(mutable, original);
+    }
+  });
+
+  test('a Gemini key that is not an AI Studio key is refused', () => {
+    // An OAuth access token authenticates a test run and expires within the
+    // hour, so this fails in the night rather than at the deploy.
+    const mutable = env as Record<string, unknown>;
+    const original = { AI_PROVIDER: mutable.AI_PROVIDER, GEMINI_API_KEY: mutable.GEMINI_API_KEY };
+
+    try {
+      Object.assign(mutable, { AI_PROVIDER: 'gemini', GEMINI_API_KEY: 'AQ.Ab8R-looks-like-an-oauth-token' });
+      const problem = productionReadinessProblems().find(item => item.setting === 'GEMINI_API_KEY');
+
+      assert.ok(problem, 'a non-AIza credential must not pass');
+      assert.match(problem.problem, /AIza/);
+
+      // And the real shape passes.
+      Object.assign(mutable, { GEMINI_API_KEY: 'AIzaSyExampleKeyForTestingOnly0000000000' });
+      assert.equal(productionReadinessProblems().some(item => item.setting === 'GEMINI_API_KEY'), false);
+    } finally {
+      Object.assign(mutable, original);
+    }
+  });
+
   test('the checks are pure, so they can be run before anything is bound', () => {
     // Called twice with no side effect: the gate runs before the port is open,
     // and must not itself be able to break a start.

@@ -25,6 +25,10 @@ async function build(): Promise<AiProvider> {
       const { OpenAiProvider } = await import('./providers/openai.js');
       return new OpenAiProvider();
     }
+    case 'gemini': {
+      const { GeminiAiProvider } = await import('./providers/gemini.js');
+      return new GeminiAiProvider();
+    }
     case 'mock':
     default:
       return new MockAiProvider();

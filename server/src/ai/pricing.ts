@@ -40,6 +40,28 @@ const ANTHROPIC_RATES: Record<string, ModelRate> = {
 };
 
 /**
+ * Google Gemini list prices, paid tier (verified 2026-09-11).
+ *
+ * Two caveats worth knowing. The 3.x flash prices are promotional and double on
+ * 1 January 2027, so they need revisiting. And the Pro tiers charge more above a
+ * 200k-token context, which this flat table does not model — it prices the
+ * under-200k tier, so a very long prompt under-counts. Override with
+ * AI_PRICING_JSON if that matters for a given deployment.
+ */
+const GEMINI_RATES: Record<string, ModelRate> = {
+  'gemini-2.5-pro': { input: 1.25, output: 10 },
+  'gemini-2.5-flash': { input: 0.3, output: 2.5 },
+  'gemini-2.5-flash-lite': { input: 0.1, output: 0.4 },
+  'gemini-3.1-pro-preview': { input: 2, output: 12 },
+  'gemini-3.1-flash-lite': { input: 0.25, output: 1.5 },
+  'gemini-3.5-flash': { input: 1.5, output: 9 },
+  'gemini-3.5-flash-lite': { input: 0.3, output: 2.5 },
+  'gemini-3.6-flash': { input: 0.75, output: 3.75 },
+  'gemini-3.7-flash': { input: 0.75, output: 3.75 },
+  'gemini-3.8-flash': { input: 0.75, output: 3.75 },
+};
+
+/**
  * OpenAI rates are deliberately empty.
  *
  * They are not published in any source this code can verify, and a guessed rate
@@ -79,6 +101,7 @@ const RATES: Record<string, ModelRate> = {
   ...MOCK_RATES,
   ...OPENAI_RATES,
   ...ANTHROPIC_RATES,
+  ...GEMINI_RATES,
   ...loadOverrides(),
 };
 

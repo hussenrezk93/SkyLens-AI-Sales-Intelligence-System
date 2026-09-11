@@ -32,6 +32,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.124.0",
+    "@google/genai": "^2.22.0",
     "@prisma/adapter-pg": "^7.10.0",
     "@prisma/client": "7.10.0",
     "cors": "^2.8.6",
@@ -69,5 +70,5 @@
     "prisma@7.10.0": true,
     "@prisma/engines@7.10.0": true
   },
-  "description": "SkyLens AI Sales Intelligence \u2014 multi-tenant B2B lead generation, verification, scoring and adaptive learning platform."
+  "description": "SkyLens AI Sales Intelligence — multi-tenant B2B lead generation, verification, scoring and adaptive learning platform."
 }

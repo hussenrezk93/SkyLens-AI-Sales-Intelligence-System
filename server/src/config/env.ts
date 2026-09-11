@@ -47,7 +47,7 @@ const schema = z.object({
   JWT_REFRESH_TTL: z.string().default('30d'),
 
   // --- AI provider (BRD 12: provider + model must be configurable) ---------
-  AI_PROVIDER: z.enum(['openai', 'anthropic', 'mock']).default('mock'),
+  AI_PROVIDER: z.enum(['openai', 'anthropic', 'gemini', 'mock']).default('mock'),
   /**
    * Leave unset to take the provider's documented default (see
    * `ai/provider.ts`). Set explicitly to pin a model.
@@ -62,6 +62,8 @@ const schema = z.object({
   AI_PRICING_JSON: z.string().optional(),
   OPENAI_API_KEY: z.string().optional(),
   ANTHROPIC_API_KEY: z.string().optional(),
+  /** Google AI Studio key. Starts with `AIza`. */
+  GEMINI_API_KEY: z.string().optional(),
 
   // --- Estimation (BRD 7.3: the default average cost must be adjustable) ---
   /** JSON map of quality mode to { costPerLead, secondsPerLead }. */

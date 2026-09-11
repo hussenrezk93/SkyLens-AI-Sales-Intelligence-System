@@ -675,7 +675,7 @@ server/src/
   middleware/            Request correlation, logging, auth, error handling
   db/                    Prisma client and the JSON-column bridge
   ai/                    Provider-neutral AI layer
-    providers/           mock, anthropic, openai
+    providers/           mock, anthropic, openai, gemini
   modules/<feature>/     Feature routers, services, schemas and tests
   generated/prisma/      Generated client (git-ignored)
   testing/               Test helpers
@@ -834,6 +834,7 @@ BRD section 12 requires the provider and model to stay configurable, so nothing 
 | `mock` (default) | Deterministic simulated answers derived from the request's own input. No key, no network, no cost. Every result is flagged `simulated: true`. |
 | `anthropic` | Official Anthropic SDK. Defaults to `claude-opus-5` (reasoning) and `claude-haiku-4-5` (fast). |
 | `openai` | Official OpenAI SDK. Defaults to `gpt-4.1` and `gpt-4.1-mini`. |
+| `gemini` | Google AI Studio through `@google/genai`. Defaults to `gemini-2.5-pro` (reasoning) and `gemini-2.5-flash` (fast). Needs `GEMINI_API_KEY` — create one at [aistudio.google.com/apikey](https://aistudio.google.com/apikey) and put it in `.env`, which is gitignored. Studio keys start with `AIza`; a key that does not is refused at startup, because an OAuth access token would work while you test it and expire an hour later. |
 
 Override the models with `AI_MODEL_REASONING` and `AI_MODEL_FAST`.
 
@@ -936,8 +937,8 @@ request successfully and invents the answer. Refusals, not warnings.
 
 ### Two things block a real deployment today
 
-1. **An AI key.** `AI_PROVIDER=mock` is refused. Set `anthropic` or `openai` with the
-   matching key.
+1. **An AI key.** `AI_PROVIDER=mock` is refused. Set `anthropic`, `openai` or `gemini`
+   with the matching key.
 2. **A source connector.** There is no real driver — BRD section 16 leaves the choice of
    connectors and their API agreements to technical design. Until one is registered in
    `server/src/modules/generation/drivers/registry.ts`, lead generation fails with
@@ -968,7 +969,8 @@ business put there.
 | Setting | Refused when | Why it matters |
 |---|---|---|
 | `AI_PROVIDER` | it is `mock` | Every AI answer would be fabricated, reported as success |
-| `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | missing for the selected provider | The first AI call fails at runtime instead of at boot |
+| `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` | missing for the selected provider | The first AI call fails at runtime instead of at boot |
+| `GEMINI_API_KEY` | set but not starting with `AIza` | An OAuth token passes a test run and expires an hour later |
 | `ALLOW_SIMULATED_DISCOVERY` | it is true | Fabricated companies would be filed against a real tenant |
 | `JWT_SECRET` | missing, or under 48 characters | Forgeable sessions |
 | `DATABASE_URL` | missing, or connecting as `postgres` | The API would hold cluster-admin rights |

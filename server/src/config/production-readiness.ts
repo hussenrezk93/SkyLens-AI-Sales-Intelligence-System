@@ -32,7 +32,7 @@ function collect(): ReadinessProblem[] {
       setting: 'AI_PROVIDER',
       problem:
         'The mock provider is selected. Every AI answer would be fabricated, and the API would report success while doing it.',
-      fix: 'Set AI_PROVIDER=openai or AI_PROVIDER=anthropic and supply the matching API key.',
+      fix: 'Set AI_PROVIDER=anthropic, AI_PROVIDER=openai or AI_PROVIDER=gemini and supply the matching API key.',
     });
   }
 
@@ -42,6 +42,21 @@ function collect(): ReadinessProblem[] {
 
   if (env.AI_PROVIDER === 'anthropic' && !env.ANTHROPIC_API_KEY) {
     problems.push({ setting: 'ANTHROPIC_API_KEY', problem: 'AI_PROVIDER is anthropic but no key is set.', fix: 'Set ANTHROPIC_API_KEY.' });
+  }
+
+  if (env.AI_PROVIDER === 'gemini' && !env.GEMINI_API_KEY) {
+    problems.push({ setting: 'GEMINI_API_KEY', problem: 'AI_PROVIDER is gemini but no key is set.', fix: 'Create a key at https://aistudio.google.com/apikey and set GEMINI_API_KEY.' });
+  }
+
+  // A Google AI Studio key starts with `AIza`. An OAuth access token does not,
+  // and expires in an hour — which would work in testing and fail in the night.
+  if (env.AI_PROVIDER === 'gemini' && env.GEMINI_API_KEY && !env.GEMINI_API_KEY.startsWith('AIza')) {
+    problems.push({
+      setting: 'GEMINI_API_KEY',
+      problem:
+        'This does not look like a Google AI Studio API key, which starts with "AIza". An OAuth access token would work now and expire within the hour.',
+      fix: 'Create an API key at https://aistudio.google.com/apikey',
+    });
   }
 
   if (env.ALLOW_SIMULATED_DISCOVERY) {
