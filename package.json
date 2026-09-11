@@ -26,6 +26,7 @@
     "db:studio": "prisma studio",
     "db:reset": "prisma migrate reset",
     "test:coverage": "cross-env NODE_ENV=test node --env-file-if-exists=.env --env-file-if-exists=.env.test --import tsx --test --experimental-test-coverage \"server/src/**/*.test.ts\"",
+    "preview:questions": "node --env-file-if-exists=.env --import tsx scripts/prompt-preview.mjs",
     "smoke:ui": "node --import tsx scripts/render-smoke.mjs",
     "capture:fixtures": "node scripts/capture-ui-fixtures.mjs",
     "test:unit": "cross-env NODE_ENV=test node --env-file-if-exists=.env.test --import tsx --test \"server/src/core/*.test.ts\" \"server/src/ai/*.test.ts\" \"server/src/modules/generation/pipeline/*.test.ts\"",

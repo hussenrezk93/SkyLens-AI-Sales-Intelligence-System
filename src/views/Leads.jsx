@@ -408,30 +408,31 @@ function OutcomePanel({ lead, onDone }) {
           <Field label={t('Note')} hint={t('Stored exactly as typed and never rewritten (BR-07).')}>
             <Textarea rows={2} value={note} onChange={e => setNote(e.target.value)} />
           </Field>
-          <Button disabled={busy} onClick={record}>{busy ? 'Saving…' : 'Save outcome'}</Button>
+          <Button disabled={busy} onClick={record}>{busy ? t('Saving…') : t('Save outcome')}</Button>
           <p className="text-xs text-slate-400">
-            BR-08 — “no answer” and “couldn’t reach” never become a loss.
+            {t('BR-08 — “no answer” and “couldn’t reach” never become a loss.')}
           </p>
         </div>
       ) : (
         <div className="space-y-3">
-          <div className="flex items-center gap-2 text-sm">
+          <div className="flex flex-wrap items-center gap-2 text-sm">
             <Badge tone="blue">{session.outcomeType.replace(/_/g, ' ').toLowerCase()}</Badge>
-            <span className="text-slate-500">
-              question {session.answered + (session.currentQuestion ? 1 : 0)} of {session.asked} (max {session.maxQuestions})
-            </span>
+            <Progress answered={session.answered} asked={session.asked} open={Boolean(session.currentQuestion)} />
           </div>
 
           {session.currentQuestion ? (
             <FeedbackQuestion question={session.currentQuestion} busy={busy} onAnswer={answer} />
           ) : (
             <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm">
-              <div className="font-medium text-emerald-900">{t('Feedback complete')}</div>
+              <div className="font-medium text-emerald-900">{t('Thanks — that is all we needed.')}</div>
               {session.summary && (
                 <p className="mt-1 text-emerald-800">
-                  Root cause: <strong>{String(session.summary.rootCause).replace(/_/g, ' ').toLowerCase()}</strong>
-                  {' · '}confidence {percent(session.summary.confidence)}
-                  {session.summary.lowConfidence && <Badge tone="amber" className="ms-2">low confidence</Badge>}
+                  {t('What we took from it')}:{' '}
+                  <strong>{String(session.summary.rootCause).replace(/_/g, ' ').toLowerCase()}</strong>
+                  {/* BR-10: one answer is a signal, and a hedged one says so. */}
+                  {session.summary.lowConfidence
+                    ? <Badge tone="amber" className="ms-2">{t('not certain yet')}</Badge>
+                    : <span className="text-emerald-700"> · {percent(session.summary.confidence)}</span>}
                 </p>
               )}
               <Button variant="ghost" className="mt-2" onClick={() => setSession(null)}>{t('Record another')}</Button>
@@ -444,12 +445,35 @@ function OutcomePanel({ lead, onDone }) {
               disabled={busy}
               onClick={async () => { await api.skipFeedback(session.id); setSession(null); await onDone(); }}
             >
-              Skip — the outcome is kept, no learning signal is emitted
+              {t('Not now — we will keep the outcome and learn nothing from it')}
             </Button>
           )}
         </div>
       )}
     </section>
+  );
+}
+
+/**
+ * How far through the questions this is.
+ *
+ * Dots rather than "question 2 of 3 (max 5)". BR-09 caps the count at five, but
+ * that ceiling is an engineering fact - showing it to a seller mid-call only
+ * suggests three more are coming.
+ */
+function Progress({ answered, asked, open }) {
+  const current = answered + (open ? 1 : 0);
+
+  return (
+    <span className="flex items-center gap-1.5">
+      {Array.from({ length: asked }, (_, index) => (
+        <span
+          key={index}
+          className={`size-2 rounded-full ${index < answered ? 'bg-blue-600' : index === answered && open ? 'bg-blue-300' : 'bg-slate-200'}`}
+        />
+      ))}
+      <span className="ms-1 text-xs text-slate-500">{current}/{asked}</span>
+    </span>
   );
 }
 
@@ -459,7 +483,7 @@ function FeedbackQuestion({ question, busy, onAnswer }) {
 
   return (
     <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-3">
-      <p className="text-sm font-medium text-slate-800">{question.text}</p>
+      <p className="text-base font-medium text-slate-900">{question.text}</p>
 
       {question.options?.length > 0 ? (
         <div className="mt-2 flex flex-wrap gap-2">

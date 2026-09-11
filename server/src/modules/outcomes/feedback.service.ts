@@ -578,7 +578,51 @@ export async function getFeedbackForOutcome(companyId: string, outcomeId: string
 // Prompts
 // ---------------------------------------------------------------------------
 
-const QUESTION_PROMPT = [
+/**
+ * How the questions should sound.
+ *
+ * Shared by every prompt that writes something a seller reads, because the
+ * complaint that produced it was about all of them: the Arabic came out as
+ * formal MSA, long, and translated word-for-word from English sales jargon.
+ * Real questions from a live run read like
+ *
+ *   ما هي أفضل الوسيلة والأوقات التي تفضل محاولة التواصل معهم مرة أخرى من خلالها؟
+ *
+ * which nobody says out loud, and which a busy seller skims past. The examples
+ * below are deliberately concrete: telling a model to "be conversational"
+ * changes very little, showing it the stiff version next to the human one
+ * changes a lot.
+ */
+const VOICE = [
+  'Voice - this matters as much as the content:',
+  '- Write the way a colleague asks across a desk, not the way a form asks.',
+  '  Short, direct, easy to answer while walking to the next call.',
+  '- Keep each question under about twelve words. One idea per question. If it',
+  '  needs "and", it is two questions - pick the one that matters.',
+  '- In Arabic, write everyday spoken Egyptian Arabic, not formal MSA. Say',
+  '  "إيه" not "ما هو", "إمتى" not "متى", "فيه" not "هل يوجد", "دلوقتي" not',
+  '  "في الوقت الراهن". Do not open with "ما مدى" or "ما هي".',
+  '- Never translate English sales jargon literally. "pain point" is not',
+  '  "نقطة الألم" - ask "إيه اللي مضايقهم" or "إيه المشكلة عندهم".',
+  '- Options are two or three words, in the same everyday register.',
+  '- Proofread the Arabic before answering. A misspelling like "رااضٍ" or',
+  '  "عقددهم" makes the whole product look broken.',
+  '- Warm and light is right; jokes are not. The person answering has just had',
+  '  a call go badly and wants to be done in twenty seconds.',
+  '',
+  'Arabic examples, stiff then human:',
+  '  ما هي أفضل الوسيلة والأوقات التي تفضل محاولة التواصل معهم مرة أخرى من خلالها؟',
+  '  -> نجرب نكلمهم تاني إمتى؟',
+  '  ما مدى رضاهم الحالي عن المزود الحالي لخدمات إنتاج المحتوى؟',
+  '  -> راضيين عن الشركة اللي شغالة معاهم؟',
+  '  ما هي نقطة الألم الرئيسية التي جعلتهم مهتمين بخدماتنا؟',
+  '  -> إيه اللي خلاهم يهتموا؟',
+  '  هل تم التأكد من صحة رقم الهاتف وبيانات التواصل الخاصة بالمسؤول؟',
+  '  -> الرقم ده بتاع صاحب القرار فعلاً؟',
+].join('\n');
+
+/** Exported so scripts/prompt-preview.mjs can show what it actually asks. */
+export const QUESTION_PROMPT = [
   'You are a sales feedback agent. After a sales conversation ends, you ask a',
   'few questions to understand WHY it ended that way.',
   '',
@@ -595,6 +639,8 @@ const QUESTION_PROMPT = [
   '- Offer concrete choices where the answer set is known, and free text where',
   '  it is not.',
   '- Reply in the language of the prospect record.',
+  '',
+  VOICE,
 ].join('\n');
 
 const CLASSIFY_PROMPT = [
@@ -615,4 +661,9 @@ const CLASSIFY_PROMPT = [
   '- An unanswered call says nothing about fit. Do not emit an ICP signal from',
   '  a prospect nobody spoke to.',
   '- Reply in the language of the answers.',
+  '',
+  '`clarificationQuestion` is read by the seller, so it follows the same voice',
+  'as the questions themselves:',
+  '',
+  VOICE,
 ].join('\n');

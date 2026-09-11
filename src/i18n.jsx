@@ -284,6 +284,15 @@ const AR = {
   'BRD 7.13 — one piece of feedback is a signal, never a rule. Only an admin turns a pattern into one.':
     'BRD 7.13 — التغذية الراجعة الواحدة إشارة وليست قاعدة. المدير وحده من يحوّل النمط إلى قاعدة.',
 
+  'Thanks — that is all we needed.': 'تمام، ده كل اللي احنا محتاجينه.',
+  'What we took from it': 'اللي فهمناه',
+  'not certain yet': 'لسه مش متأكدين',
+  'Not now — we will keep the outcome and learn nothing from it':
+    'مش دلوقتي — هنحتفظ بالنتيجة ومش هنتعلّم منها حاجة',
+  'Save outcome': 'حفظ النتيجة',
+  'BR-08 — “no answer” and “couldn’t reach” never become a loss.':
+    'BR-08 — «مردّش» و«مقدرناش نوصله» مش بيتحسبوا صفقة خسرانة أبدًا.',
+
   // --- Draft ---------------------------------------------------------------
   'Unsaved changes restored from this browser.': 'تم استرجاع تعديلات غير محفوظة من هذا المتصفح.',
   'Discard draft': 'تجاهل المسودة',
