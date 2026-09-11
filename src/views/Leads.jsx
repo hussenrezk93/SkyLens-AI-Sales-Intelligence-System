@@ -372,12 +372,12 @@ function OutcomePanel({ lead, onDone }) {
     }
   };
 
-  const answer = async (sequenceNo, text) => {
+  const answerAll = async pairs => {
     setBusy(true);
     try {
-      const result = await api.answerFeedback(session.id, { sequenceNo, answerText: text });
+      const result = await api.answerAllFeedback(session.id, pairs);
       setSession(result.data);
-      if (result.data.complete) await onDone();
+      await onDone();
     } catch (err) {
       setError(err);
     } finally {
@@ -421,7 +421,11 @@ function OutcomePanel({ lead, onDone }) {
           </div>
 
           {session.currentQuestion ? (
-            <FeedbackQuestion question={session.currentQuestion} busy={busy} onAnswer={answer} />
+            <FeedbackSheet
+              questions={session.pendingQuestions ?? [session.currentQuestion]}
+              busy={busy}
+              onSubmit={answerAll}
+            />
           ) : (
             <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm">
               <div className="font-medium text-emerald-900">{t('Thanks — that is all we needed.')}</div>
@@ -477,28 +481,77 @@ function Progress({ answered, asked, open }) {
   );
 }
 
-function FeedbackQuestion({ question, busy, onAnswer }) {
-  const [text, setText] = useState('');
-  useEffect(() => setText(''), [question.sequenceNo]);
+/**
+ * Every open question on one sheet, answered by tapping.
+ *
+ * The queue this replaces asked one question, waited for the server, then asked
+ * the next - three questions meant three waits, and the person filling it in
+ * had already moved on to the next call. BR-09 caps the set at five and the
+ * agent plans them all up front, so there was never a reason to reveal them one
+ * at a time; the adaptive part of BRD 7.12 is the clarification that comes
+ * after classification, and that still arrives as its own sheet.
+ *
+ * Answers are held locally until the sheet is complete, so nothing is written
+ * until the person is done - and a half-answered sheet emits no signal, which
+ * is what BR-10 wants anyway.
+ */
+function FeedbackSheet({ questions, busy, onSubmit }) {
+  const [answers, setAnswers] = useState({});
+
+  // A new sheet (the clarification round) starts empty rather than inheriting
+  // the previous round's answers.
+  const signature = questions.map(question => question.sequenceNo).join(',');
+  useEffect(() => setAnswers({}), [signature]);
+
+  const set = (sequenceNo, value) => setAnswers(current => ({ ...current, [sequenceNo]: value }));
+  const complete = questions.every(question => String(answers[question.sequenceNo] ?? '').trim().length > 0);
+
+  const submit = () => onSubmit(questions.map(question => [question.sequenceNo, answers[question.sequenceNo]]));
 
   return (
-    <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-3">
-      <p className="text-base font-medium text-slate-900">{question.text}</p>
+    <div className="space-y-3">
+      {questions.map(question => (
+        <div key={question.sequenceNo} className="rounded-lg border border-slate-200 bg-white p-3">
+          <p className="text-base font-medium text-slate-900">{question.text}</p>
 
-      {question.options?.length > 0 ? (
-        <div className="mt-2 flex flex-wrap gap-2">
-          {question.options.map(option => (
-            <Button key={option} variant="secondary" disabled={busy} onClick={() => onAnswer(question.sequenceNo, option)}>
-              {option}
-            </Button>
-          ))}
+          {question.options?.length > 0 ? (
+            <div className="mt-2 flex flex-wrap gap-2">
+              {question.options.map(option => {
+                const chosen = answers[question.sequenceNo] === option;
+
+                return (
+                  <button
+                    key={option}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => set(question.sequenceNo, chosen ? '' : option)}
+                    className={`rounded-full border px-3 py-1.5 text-sm transition disabled:opacity-50 ${
+                      chosen
+                        ? 'border-blue-600 bg-blue-600 text-white'
+                        : 'border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:text-blue-700'
+                    }`}
+                  >
+                    {option}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <Input
+              className="mt-2"
+              disabled={busy}
+              value={answers[question.sequenceNo] ?? ''}
+              onChange={event => set(question.sequenceNo, event.target.value)}
+              placeholder={t('Your answer')}
+            />
+          )}
         </div>
-      ) : (
-        <div className="mt-2 flex gap-2">
-          <Input value={text} onChange={e => setText(e.target.value)} placeholder={t('Your answer')} />
-          <Button disabled={busy || !text.trim()} onClick={() => onAnswer(question.sequenceNo, text)}>{t('Send')}</Button>
-        </div>
-      )}
+      ))}
+
+      <Button disabled={busy || !complete} onClick={submit}>
+        {busy ? t('Saving…') : t('Done')}
+      </Button>
     </div>
   );
 }
+

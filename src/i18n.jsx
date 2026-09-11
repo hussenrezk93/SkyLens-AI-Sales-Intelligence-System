@@ -293,6 +293,9 @@ const AR = {
   'BR-08 — “no answer” and “couldn’t reach” never become a loss.':
     'BR-08 — «مردّش» و«مقدرناش نوصله» مش بيتحسبوا صفقة خسرانة أبدًا.',
 
+  Done: 'خلصنا',
+  'Your answer': 'إجابتك',
+
   // --- Draft ---------------------------------------------------------------
   'Unsaved changes restored from this browser.': 'تم استرجاع تعديلات غير محفوظة من هذا المتصفح.',
   'Discard draft': 'تجاهل المسودة',

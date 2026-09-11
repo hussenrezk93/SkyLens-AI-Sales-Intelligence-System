@@ -181,6 +181,24 @@ export const api = {
   recordOutcome: (leadId, body) => request(`/leads/${leadId}/outcomes`, { method: 'POST', body }),
   startFeedback: sessionId => request(`/feedback/${sessionId}/start`, { method: 'POST', body: {} }),
   answerFeedback: (sessionId, body) => request(`/feedback/${sessionId}/answer`, { method: 'POST', body }),
+
+  /**
+   * Sends a whole sheet of answers.
+   *
+   * Sequentially, not in parallel: the API completes the session on the last
+   * unanswered question, and two answers landing together would race that
+   * completion. The caller sees one action either way.
+   */
+  answerAllFeedback: async (sessionId, answers) => {
+    let result = null;
+    for (const [sequenceNo, answerText] of answers) {
+      result = await request(`/feedback/${sessionId}/answer`, {
+        method: 'POST',
+        body: { sequenceNo, answerText },
+      });
+    }
+    return result;
+  },
   skipFeedback: sessionId => request(`/feedback/${sessionId}/skip`, { method: 'POST', body: {} }),
   followUps: params => request(`/follow-ups${qs(params)}`),
 

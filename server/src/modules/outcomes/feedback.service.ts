@@ -137,8 +137,16 @@ async function loadSession(companyId: string, sessionId: string): Promise<Sessio
 
 function present(session: SessionRow) {
   const answered = session.answers.filter(answer => answer.answeredAt !== null);
-  const pending = session.answers.find(answer => answer.answeredAt === null);
+  const outstanding = session.answers.filter(answer => answer.answeredAt === null);
+  const pending = outstanding[0];
   const summary = asJsonObject(session.aiSummary);
+
+  const asQuestion = (answer: SessionRow['answers'][number]) => ({
+    sequenceNo: answer.sequenceNo,
+    text: answer.questionText,
+    type: answer.questionType,
+    options: asJsonArray(answer.questionOptions),
+  });
 
   return {
     id: session.id,
@@ -152,14 +160,17 @@ function present(session: SessionRow) {
     answered: answered.length,
     maxQuestions: session.maxQuestions,
     /** The question the user should answer now, or null when finished. */
-    currentQuestion: pending
-      ? {
-          sequenceNo: pending.sequenceNo,
-          text: pending.questionText,
-          type: pending.questionType,
-          options: asJsonArray(pending.questionOptions),
-        }
-      : null,
+    currentQuestion: pending ? asQuestion(pending) : null,
+    /**
+     * Every question still open, so a client can show them on one sheet.
+     *
+     * The agent plans the whole set up front (BR-09 caps it at five), so there
+     * was never anything adaptive about revealing them one at a time — the
+     * adaptive part of BRD 7.12 is the clarification that follows
+     * classification, and that arrives as a new pending question of its own.
+     * Answers are still accepted one at a time, in any order.
+     */
+    pendingQuestions: outstanding.map(asQuestion),
     answers: answered.map(answer => ({
       sequenceNo: answer.sequenceNo,
       question: answer.questionText,
@@ -636,8 +647,16 @@ export const QUESTION_PROMPT = [
   '  contract is up. For Wrong Fit, find out what specifically did not fit.',
   '- Do not ask what the user has already told you. If a reason or note is',
   '  present, build on it instead of repeating the question.',
-  '- Offer concrete choices where the answer set is known, and free text where',
-  '  it is not.',
+  '- Answering must be tapping, not typing. The person doing this has just',
+  '  finished a call and has another to make, so give SINGLE_CHOICE with three',
+  '  or four short options wherever the answer set can be guessed at all - and',
+  '  it almost always can. Add a catch-all option rather than reaching for free',
+  '  text.',
+  '- At most ONE free-text question in a session, and only when the answer is',
+  '  genuinely open, like a reason nobody could enumerate. If every question',
+  '  needs typing, the session gets abandoned and BRD 7.13 learns nothing.',
+  '- Options must be mutually exclusive and cover the realistic answers. An',
+  '  option nobody would pick is a wasted tap.',
   '- Reply in the language of the prospect record.',
   '',
   VOICE,
