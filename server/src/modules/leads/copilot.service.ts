@@ -119,7 +119,7 @@ export async function getCopilot(
 
   const brain = await prisma.companyBrain.findUnique({
     where: { companyId },
-    select: { profileJson: true, salesKnowledge: true },
+    select: { profileJson: true, salesKnowledge: true, icpJson: true },
   });
 
   if (!brain) {
@@ -142,6 +142,9 @@ export async function getCopilot(
   const input = {
     seller: {
       profile: asJsonObject(asJsonObject(brain.profileJson).raw),
+      // FR-CB-02 — who decides a purchase here, so the copilot can suggest
+      // asking for the right person rather than pitching whoever answered.
+      buyerRoles: asJsonArray(asJsonObject(brain.icpJson).buyerRoles),
       sellingPoints: asJsonArray(knowledge.sellingPoints),
       commonObjections: asJsonArray(knowledge.commonObjections),
       pastWinnerPatterns: asJsonArray(knowledge.pastWinnerPatterns),
@@ -264,6 +267,8 @@ const SYSTEM_PROMPT = [
   '  though this were first contact.',
   '- If the evidence is thin, say less. A short, honest approach beats a',
   '  confident, invented one.',
+  '- If the known contact does not hold one of the buyer roles, say who to ask',
+  '  for. Pitching a decision to someone who cannot make it wastes the call.',
   '- Reply in the language of the seller profile.',
   '',
   'Voice - the seller says these out loud, so stiff writing costs them the call:',

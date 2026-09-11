@@ -5,6 +5,7 @@ import { asJson, asJsonArray, asJsonObject } from '../../db/json.js';
 import { driverFor, discoveryIsSimulated } from './drivers/registry.js';
 import { mergeByCanonicalKey } from './pipeline/canonical.js';
 import { assess, type FitRule } from './pipeline/assess.js';
+import { isDecisionMaker } from './pipeline/decision-maker.js';
 import {
   applyRulesToCandidate,
   applyRulesToQuery,
@@ -117,7 +118,7 @@ export async function runJob(options: StartJobOptions): Promise<void> {
 
     const brain = await prisma.companyBrain.findUnique({
       where: { companyId },
-      select: { inScopeRules: true, outScopeRules: true, profileJson: true },
+      select: { inScopeRules: true, outScopeRules: true, profileJson: true, icpJson: true },
     });
 
     const remaining = (job?.requestedLeads ?? campaign.requestedLeads) - (job?.completedLeads ?? 0);
@@ -135,6 +136,10 @@ export async function runJob(options: StartJobOptions): Promise<void> {
 
     const filters = asJsonObject(campaign.targetFilters);
     const structured = asJsonObject(asJsonObject(brain?.profileJson).structured);
+
+    // FR-CB-02 — the roles the tenant says decide a purchase. Used when a
+    // connector hands over a contact without judging whether it is one.
+    const buyerRoles = asStringList(asJsonObject(brain?.icpJson).buyerRoles);
     const searchContext = asJsonObject(structured.searchContext);
 
     // BR-11 / FR-DD-01 — only ACCEPTED insights reach this point, and they are
@@ -281,6 +286,7 @@ export async function runJob(options: StartJobOptions): Promise<void> {
           candidate,
           context,
           activeRules,
+          buyerRoles,
           simulated: simulated || candidate.companyName.startsWith('[SIMULATED]'),
         });
 
@@ -364,6 +370,8 @@ async function persistLead(input: {
   candidate: DiscoveredCandidate & { canonicalKey: string; sourceCount: number };
   context: Parameters<typeof assess>[1];
   activeRules: ActiveRule[];
+  /** FR-CB-02 — roles the tenant treats as decision makers. */
+  buyerRoles: string[];
   simulated: boolean;
 }): Promise<{ qualified: boolean; excluded: boolean }> {
   const prisma = getPrisma();
@@ -491,7 +499,7 @@ async function persistLead(input: {
         businessEmail: contact.email ?? null,
         businessPhone: contact.phone ?? null,
         profileUrl: contact.profileUrl ?? null,
-        isDecisionMaker: contact.isDecisionMaker ?? false,
+        isDecisionMaker: isDecisionMaker(contact, input.buyerRoles),
         verifiedStatus: 'UNVERIFIED',
       },
     });
