@@ -278,6 +278,51 @@ describe('Lead generation pipeline', () => {
     await waitForJob(response.body.data.id);
   });
 
+  test('when every source fails, the job fails loudly and invents nothing (BR-05)', async () => {
+    // What a Gemini key without billing produces today: grounded search answers
+    // 429, and it is the only discovery source. The job must end FAILED with a
+    // reason a person can act on - not COMPLETED with nothing, and never with
+    // a fallback to made-up companies.
+    const prisma = getPrisma();
+    const refusing = await prisma.sourceConnector.create({
+      data: {
+        companyId: fixture.companyId,
+        name: `Refusing Search ${Math.random().toString(36).slice(2, 7)}`,
+        provider: 'WEB_SEARCH',
+        config: { simulatedLatencyMs: 0, simulatedFailure: 'You exceeded your current quota (429)' },
+      },
+    });
+
+    const created = await client.post(
+      api('/campaigns'),
+      {
+        name: `Refused ${Math.random().toString(36).slice(2, 7)}`,
+        serviceId: fixture.serviceId,
+        targetFilters: { industries: ['Manufacturing'], locations: ['Egypt'] },
+        qualityMode: 'BALANCED',
+        requestedLeads: 4,
+        connectorIds: [refusing.id],
+      },
+      bearer(adminToken),
+    );
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+
+    const start = await client.post(api(`/campaigns/${created.body.data.id}/generate`), {}, bearer(adminToken));
+    const job = await waitForJob(start.body.data.id);
+
+    assert.equal(job.status, 'FAILED');
+    assert.match(job.errorMessage ?? '', /every configured discovery source failed/i);
+    assert.match(job.errorMessage ?? '', /quota/i, 'the message should point at the likely cause');
+
+    const leads = await prisma.campaignLead.count({ where: { campaignId: created.body.data.id } });
+    assert.equal(leads, 0, 'a failed discovery must not produce a single lead');
+
+    // The source's own error is kept where an admin will look for it.
+    const runs = await client.get(api(`/jobs/${job.id}/source-runs`), bearer(adminToken));
+    assert.equal(runs.body.data[0].status, 'FAILED');
+    assert.match(runs.body.data[0].errorMessage, /429/);
+  });
+
   test('a completed job reports X/Y ready, stages and its qualified count', async () => {
     const campaignId = await createCampaign(5);
     const start = await client.post(api(`/campaigns/${campaignId}/generate`), {}, bearer(adminToken));

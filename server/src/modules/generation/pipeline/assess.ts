@@ -70,6 +70,64 @@ function fieldFor(candidate: DiscoveredCandidate, dimension: string): string {
   }
 }
 
+/** Arabic-Indic digits, which an Arabic-language brain or source may well use. */
+const westernDigits = (text: string): string => text.replace(/[٠-٩]/g, digit => String(digit.charCodeAt(0) - 0x0660));
+
+/**
+ * Reads a size-like field as a numeric range.
+ *
+ * Sizes in this product are bands — "11-50", "51-200", "500+" — not single
+ * numbers, so `Number(field)` is NaN for nearly every real lead. Returns null
+ * for anything that is not a number or a band, rather than guessing.
+ */
+function numericRange(text: string): { low: number; high: number } | null {
+  const clean = westernDigits(text).replace(/,/g, '').trim();
+
+  const band = /^(\d+(?:\.\d+)?)\s*[-–—]\s*(\d+(?:\.\d+)?)/.exec(clean);
+  if (band) return { low: Number(band[1]), high: Number(band[2]) };
+
+  const open = /^(\d+(?:\.\d+)?)\s*\+/.exec(clean);
+  if (open) return { low: Number(open[1]), high: Number.POSITIVE_INFINITY };
+
+  const single = /^(\d+(?:\.\d+)?)$/.exec(clean);
+  if (single) return { low: Number(single[1]), high: Number(single[1]) };
+
+  return null;
+}
+
+/**
+ * gte / lte against a band.
+ *
+ * The version this replaces compared `Number(field)` and returned false when
+ * that was NaN, so a Good Fit rule such as "size gte 50" counted as missed for
+ * every lead whose size was a band — which is every lead — and quietly pulled
+ * Customer Fit down across the board. A band is decided only when it sits
+ * wholly on one side of the threshold: 51-200 is at least 50, 1-10 is not, and
+ * 11-50 against a threshold of 20 cannot be told either way, so it is unknown
+ * rather than a mismatch (BR-05).
+ */
+function compareNumeric(field: string, operator: 'gte' | 'lte', values: unknown[]): boolean | null {
+  const range = numericRange(field);
+  const thresholds = values.map(value => Number(westernDigits(String(value)))).filter(Number.isFinite);
+
+  if (!range || thresholds.length === 0) return null;
+
+  const verdicts = thresholds.map(threshold => {
+    if (operator === 'gte') {
+      if (range.low >= threshold) return true;
+      if (range.high < threshold) return false;
+      return null;
+    }
+    if (range.high <= threshold) return true;
+    if (range.low > threshold) return false;
+    return null;
+  });
+
+  if (verdicts.includes(true)) return true;
+  if (verdicts.every(verdict => verdict === false)) return false;
+  return null;
+}
+
 function ruleMatches(candidate: DiscoveredCandidate, rule: FitRule): boolean | null {
   const field = fieldFor(candidate, rule.dimension);
 
@@ -82,6 +140,9 @@ function ruleMatches(candidate: DiscoveredCandidate, rule: FitRule): boolean | n
       return !includesAny(field, rule.values);
     case 'equals':
       return rule.values.some(value => lower(value) === field);
+    case 'gte':
+    case 'lte':
+      return compareNumeric(field, rule.operator, rule.values);
     case 'contains':
     case 'in':
     default:
@@ -114,7 +175,9 @@ function assessCustomerFit(candidate: DiscoveredCandidate, context: AssessmentCo
   }
 
   for (const rule of context.outScopeRules) {
-    if (ruleMatches(candidate, rule) === true) excluded.push(rule.dimension);
+    if (ruleMatches(candidate, rule) === true) {
+      excluded.push(rule.reason?.trim() ? `${rule.dimension} — ${rule.reason.trim()}` : rule.dimension);
+    }
   }
 
   // An exclusion rule is decisive: the tenant has said this is not their

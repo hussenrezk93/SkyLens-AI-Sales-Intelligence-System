@@ -63,6 +63,19 @@ describe('candidate assessment', () => {
     assert.deepEqual(result.scoreInput.customerFit.excluded, ['industry']);
   });
 
+  test('an exclusion reason is carried into the seller-facing explanation', () => {
+    const result = assess(
+      candidate(),
+      context({
+        outScopeRules: [
+          { dimension: 'industry', operator: 'in', values: ['Manufacturing'], reason: 'Outside our delivery model' },
+        ],
+      }),
+    );
+
+    assert.deepEqual(result.scoreInput.customerFit.excluded, ['industry — Outside our delivery model']);
+  });
+
   test('rule weights decide how much each dimension counts', () => {
     const result = assess(
       candidate({ industry: 'Manufacturing', location: 'Jordan' }),
@@ -101,6 +114,62 @@ describe('candidate assessment', () => {
         `${operator} ${JSON.stringify(values)} against "${industry}"`,
       );
     }
+  });
+
+  test('numeric comparison operators compare numeric fields instead of text', () => {
+    const atLeast = assess(
+      candidate({ size: '120' }),
+      context({ inScopeRules: [{ dimension: 'size', operator: 'gte', values: [100] }] }),
+    );
+    const atMost = assess(
+      candidate({ size: '120' }),
+      context({ inScopeRules: [{ dimension: 'size', operator: 'lte', values: [100] }] }),
+    );
+
+    assert.equal(atLeast.scoreInput.customerFit.value, 1);
+    assert.equal(atMost.scoreInput.customerFit.value, 0);
+  });
+
+  test('numeric operators understand size bands, which is what sizes are', () => {
+    // Every real size in this product is a band. The first version compared
+    // Number('51-200'), got NaN, and counted the rule as missed for every lead.
+    const rule = (operator: string, values: unknown[]) => context({ inScopeRules: [{ dimension: 'size', operator, values }] });
+
+    assert.equal(assess(candidate({ size: '51-200' }), rule('gte', [50])).scoreInput.customerFit.matched.length, 1);
+    assert.equal(assess(candidate({ size: '1-10' }), rule('gte', [50])).scoreInput.customerFit.missed.length, 1);
+    assert.equal(assess(candidate({ size: '500+' }), rule('gte', [200])).scoreInput.customerFit.matched.length, 1);
+    assert.equal(assess(candidate({ size: '11-50' }), rule('lte', [50])).scoreInput.customerFit.matched.length, 1);
+    assert.equal(assess(candidate({ size: '1,000-5,000' }), rule('gte', [1000])).scoreInput.customerFit.matched.length, 1);
+  });
+
+  test('a band straddling the threshold is unknown, not a mismatch (BR-05)', () => {
+    // 11-50 against "at least 20" cannot be decided. Scoring it as a miss would
+    // penalise the lead for the band being coarse, not for being too small.
+    const result = assess(
+      candidate({ size: '11-50' }),
+      context({ inScopeRules: [{ dimension: 'size', operator: 'gte', values: [20] }] }),
+    );
+
+    assert.deepEqual(result.scoreInput.customerFit.matched, []);
+    assert.deepEqual(result.scoreInput.customerFit.missed, []);
+  });
+
+  test('Arabic-Indic digits are read as numbers', () => {
+    const result = assess(
+      candidate({ size: '٥١-٢٠٠' }),
+      context({ inScopeRules: [{ dimension: 'size', operator: 'gte', values: ['٥٠'] }] }),
+    );
+
+    assert.equal(result.scoreInput.customerFit.matched.length, 1);
+  });
+
+  test('a size that is not a number or a band says nothing', () => {
+    const result = assess(
+      candidate({ size: 'medium' }),
+      context({ inScopeRules: [{ dimension: 'size', operator: 'gte', values: [50] }] }),
+    );
+
+    assert.deepEqual(result.scoreInput.customerFit.missed, []);
   });
 
   test('an unrecognised dimension falls back to the whole record', () => {

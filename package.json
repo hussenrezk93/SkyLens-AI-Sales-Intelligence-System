@@ -27,10 +27,12 @@
     "db:reset": "prisma migrate reset",
     "test:coverage": "cross-env NODE_ENV=test node --env-file-if-exists=.env --env-file-if-exists=.env.test --import tsx --test --experimental-test-coverage \"server/src/**/*.test.ts\"",
     "preview:questions": "node --env-file-if-exists=.env --import tsx scripts/prompt-preview.mjs",
-    "smoke:ui": "node --import tsx scripts/render-smoke.mjs",
+    "smoke:ui": "node --import tsx scripts/render-smoke.mjs && node --import tsx scripts/brain-roundtrip.mjs",
+    "smoke:brain": "node --import tsx scripts/brain-roundtrip.mjs",
     "capture:fixtures": "node scripts/capture-ui-fixtures.mjs",
     "test:unit": "cross-env NODE_ENV=test node --env-file-if-exists=.env.test --import tsx --test \"server/src/core/*.test.ts\" \"server/src/ai/*.test.ts\" \"server/src/modules/generation/pipeline/*.test.ts\"",
     "db:bootstrap": "node --env-file-if-exists=.env --import tsx prisma/bootstrap.ts",
+    "db:purge-simulated": "node --env-file-if-exists=.env --import tsx scripts/remove-simulated-data.mjs",
     "deploy": "npm run db:deploy && npm run build:server"
   },
   "dependencies": {

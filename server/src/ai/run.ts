@@ -62,6 +62,54 @@ export async function runAi<T>(context: AiRunContext, request: AiRequest<T>): Pr
   return { ...result, totalCost: total, usageLogId };
 }
 
+/** Spend from a model call that did not go through `runAi`. */
+export interface ExternalUsage {
+  operation: AiRequest<unknown>['operation'];
+  provider: string;
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  searchCalls: number;
+  durationMs: number;
+}
+
+/**
+ * Prices and records a model call made outside `runAi`.
+ *
+ * A source driver talks to its API directly — it needs tool settings `runAi`
+ * does not expose — and until this existed that meant its spend was never
+ * recorded at all. Discovery with Google Search grounding is the most expensive
+ * stage of a generation job, and none of it reached the usage log, the monthly
+ * total or the budget cap (BR-15). Same pricing, same row, same running total
+ * as every other call.
+ */
+export async function recordExternalUsage(context: AiRunContext, usage: ExternalUsage): Promise<number> {
+  const tokens = tokenCost(usage.model, usage.inputTokens, usage.outputTokens);
+  const search = searchCost(usage.searchCalls);
+  const total = tokens + search;
+
+  try {
+    await recordUsage(
+      context,
+      { operation: usage.operation } as AiRequest<unknown>,
+      {
+        data: null,
+        text: '',
+        usage: { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, searchCalls: usage.searchCalls },
+        provider: usage.provider,
+        model: usage.model,
+        durationMs: usage.durationMs,
+        simulated: false,
+      },
+      { tokens, search, total },
+    );
+  } catch (error) {
+    log.error({ err: error, companyId: context.companyId, operation: usage.operation }, 'Failed to record external AI usage');
+  }
+
+  return total;
+}
+
 async function recordUsage<T>(
   context: AiRunContext,
   request: AiRequest<T>,

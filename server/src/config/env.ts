@@ -85,14 +85,6 @@ const schema = z.object({
   /** JSON map of quality mode to { costPerLead, secondsPerLead }. */
   ESTIMATION_DEFAULTS_JSON: optionalText,
 
-  // --- Discovery -----------------------------------------------------------
-  /**
-   * BR-05 — permits the simulation driver in production. Off by default: the
-   * companies it produces are fabricated, and a product must never present
-   * invented businesses as real by accident.
-   */
-  ALLOW_SIMULATED_DISCOVERY: booleanish.default(false),
-
   // --- Learning (BRD 7.13; BRD 16 leaves the numbers to design) ------------
   /** JSON map of pattern stage to { minSignals, minConfidence }. */
   LEARNING_THRESHOLDS_JSON: optionalText,

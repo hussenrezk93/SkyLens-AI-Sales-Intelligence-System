@@ -64,8 +64,10 @@ Two values must be filled in before the API will start doing useful work:
 | `DATABASE_URL` | `postgresql://skylens:PASSWORD@127.0.0.1:5432/skylens_sales?schema=public` |
 | `JWT_SECRET` | `node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"` |
 
-`AI_PROVIDER` defaults to `mock`, so no AI key is needed to run the project — see
-[AI provider](#ai-provider).
+Running the app needs a Gemini key: set `AI_PROVIDER=gemini` and `GEMINI_API_KEY` (see
+[AI provider](#ai-provider)). The same key powers live lead discovery, which uses Google
+Search grounding — **that part needs billing enabled on the Google account**; on a free
+key it answers 429 and every generation job fails. The mock provider is test-only.
 
 ### 4. Migrate and seed
 
@@ -773,25 +775,25 @@ context possible (BR-03, AC-08).
 Run, its error is stored on the connector, and the job continues with the remaining
 sources (FR-DD-06, BRD 10).
 
-### Simulated discovery — read this before demoing
+### Discovery
 
-No real source driver ships yet: BRD section 16 leaves the choice of connectors to
-technical design, and guessing an API would be worse than leaving the seam visible.
-`server/src/modules/generation/drivers/` defines the `SourceDriver` interface and a
-registry; implementing one and registering it is the entire integration.
+`WEB_SEARCH` is live: `drivers/gemini-search.ts` asks Gemini to find companies with Google
+Search grounding switched on. It is the only registered driver; any other connector fails
+rather than returning something invented.
 
-Until then, discovery uses the **simulation driver**, which fabricates companies. There is
-a real tension with BR-05 here, and it is resolved by making fabricated data impossible to
-mistake for real:
+Search being enabled does not stop a model writing a plausible URL it never visited, and
+FR-VF-06 treats a sourced claim as verification. So every evidence item must cite a page
+on a domain that **Google Search actually returned for that call**, read from the
+response's grounding metadata. A claim that cannot be traced there is dropped, a company
+left with no such claim is dropped with it, and a call that never searched grounds
+nothing (BR-05). The source run records how many results were discarded this way.
 
-- Every company is named `[SIMULATED] …`, so it is obvious in a list, an export or a print.
-- Every row carries `is_simulated` in the database and `simulated: true` in the API.
-- Its evidence has no source URL, so it can never satisfy the FR-VF-06 verification gate —
-  **a simulated lead can never reach Qualified.**
-- It is refused in production unless `ALLOW_SIMULATED_DISCOVERY=true` is set deliberately.
+Discovery spend — tokens, the search results fed back to the model, and each search query
+it ran — is recorded in `ai_usage_logs` as a `DISCOVERY` row and counts toward the budget
+cap (BR-15). Set `AI_SEARCH_CALL_COST` to the current per-query price.
 
-It exists so the pipeline, scoring and the sales workflow can be built and tested before
-source credentials exist. Do not run a pilot on it.
+The simulation driver still exists, but only under `NODE_ENV=test`, where it keeps the
+pipeline tests deterministic. Development and production have no path to it.
 
 ### API contract
 
@@ -831,7 +833,7 @@ BRD section 12 requires the provider and model to stay configurable, so nothing 
 
 | Value | Behaviour |
 |---|---|
-| `mock` (default) | Deterministic simulated answers derived from the request's own input. No key, no network, no cost. Every result is flagged `simulated: true`. |
+| `mock` | **Test only** — refused outside `NODE_ENV=test`. Deterministic answers derived from the request's own input, so the suite runs with no key, no network and no cost. |
 | `anthropic` | Official Anthropic SDK. Defaults to `claude-opus-5` (reasoning) and `claude-haiku-4-5` (fast). |
 | `openai` | Official OpenAI SDK. Defaults to `gpt-4.1` and `gpt-4.1-mini`. |
 | `gemini` | Google AI Studio through `@google/genai`. Both tiers default to `gemini-3.5-flash-lite`, picked by running every text model on a live key: the 2.5 family returns 404 (retired for new accounts), every Pro model returns 429 until billing is enabled, and the full flash models (3.8 / 3.7 / 3.6 / 3.5) returned 503 "high demand" across a whole sweep. Lite answered every time in under a second. With billing, raise reasoning to `gemini-3.1-pro-preview`. Needs `GEMINI_API_KEY` — create one at [aistudio.google.com/apikey](https://aistudio.google.com/apikey) and put it in `.env`, which is gitignored. Studio keys start with `AIza`; a key that does not is refused at startup, because an OAuth access token would work while you test it and expire an hour later. |
@@ -952,12 +954,9 @@ request successfully and invents the answer. Refusals, not warnings.
 
 1. **An AI key.** `AI_PROVIDER=mock` is refused. Set `anthropic`, `openai` or `gemini`
    with the matching key.
-2. **A source connector.** There is no real driver — BRD section 16 leaves the choice of
-   connectors and their API agreements to technical design. Until one is registered in
-   `server/src/modules/generation/drivers/registry.ts`, lead generation fails with
-   `UNPROCESSABLE`. **It does not fall back to simulated results**, and
-   `ALLOW_SIMULATED_DISCOVERY` must stay false — turning it on files fabricated companies
-   against a real tenant (BR-05).
+2. **Billing on the Gemini key.** Discovery uses Google Search grounding, which a free key
+   refuses with 429 — and it is the only discovery source, so without billing every
+   generation job fails. It never falls back to invented results (BR-05).
 
 Everything else — auth, campaigns, leads, outcomes, feedback, learning, budget, dashboard
 — runs without either.
@@ -984,7 +983,6 @@ business put there.
 | `AI_PROVIDER` | it is `mock` | Every AI answer would be fabricated, reported as success |
 | `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` | missing for the selected provider | The first AI call fails at runtime instead of at boot |
 | `GEMINI_API_KEY` | set but not starting with `AIza` | An OAuth token passes a test run and expires an hour later |
-| `ALLOW_SIMULATED_DISCOVERY` | it is true | Fabricated companies would be filed against a real tenant |
 | `JWT_SECRET` | missing, or under 48 characters | Forgeable sessions |
 | `DATABASE_URL` | missing, or connecting as `postgres` | The API would hold cluster-admin rights |
 | `CORS_ORIGINS` | empty, or containing localhost | Empty allows every origin |
@@ -1032,9 +1030,8 @@ verifiable yet.
 
 **AC-05 — the timing target.** The measurement exists: the dashboard reports
 `averageSecondsPer100Leads` against the BRD 7.8 window and says whether it fits. But the
-number it measures today comes from the simulation driver, whose latency is a config
-value. **This cannot be proved until real source connectors exist**, because it is a
-statement about how real sources respond. Nothing more can honestly be done here from
+number can only be trusted from a billed key running real grounded discovery, because it
+is a statement about how real sources respond — it has not been measured that way yet. Nothing more can honestly be done here from
 the backend side.
 
 **AC-17 — localisation.** Every user-facing error carries `messageAr`, users and companies

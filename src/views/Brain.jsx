@@ -20,8 +20,9 @@ import { Badge, Button, Card, Empty, ErrorNote, Field, Input, Loading, Select, T
  * design.
  */
 
-const OPERATORS = ['in', 'not-in', 'equals', 'contains', 'gte', 'lte'];
-
+// Numeric comparisons remain supported by the API, but the onboarding only
+// exposes operators that make sense for the text fields discovery returns.
+const OPERATORS = ['in', 'not-in', 'equals', 'contains'];
 const toLines = list => (Array.isArray(list) ? list.join('\n') : '');
 const fromLines = text =>
   String(text ?? '')
@@ -59,14 +60,160 @@ function blankForm() {
   return {
     profile: { name: '', industry: '', description: '', websites: '', businessModel: 'B2B', targetSummary: '' },
     icp: { customerType: 'B2B', industries: '', companySizes: '', locations: '', buyerRoles: '', importantTraits: '' },
-    inScopeRules: [emptyRule()],
+    inScopeRules: [],
     outScopeRules: [],
+    fitMeta: {},
+    exclusions: { industry: '', location: '', companySize: '' },
+    exclusionMeta: { industry: {}, location: {}, companySize: {} },
     salesKnowledge: { sellingPoints: '', pastWinnerPatterns: '', competitors: '', commonObjections: [] },
   };
 }
 
+const normaliseDimension = value => String(value ?? '').trim().toLowerCase().replace(/[\s_-]/g, '');
+
+/**
+ * The three dimensions the onboarding asks about in plain fields.
+ *
+ * A rule on one of these with the `in` operator is "simple": the ICP answers
+ * produce it for Good Fit, and the three "avoid" boxes produce it for
+ * exclusions. Everything else is a custom rule, edited in the advanced lists.
+ */
+const SIMPLE_DIMENSIONS = {
+  industry: ['industry'],
+  location: ['location', 'geography'],
+  companySize: ['companysize', 'size'],
+};
+const ICP_FIELD = { industry: 'industries', location: 'locations', companySize: 'companySizes' };
+const DEFAULT_FIT_WEIGHT = { industry: 1, location: 0.9, companySize: 0.8 };
+
+const simpleKey = rule =>
+  (rule.operator ?? 'in') !== 'in'
+    ? null
+    : Object.keys(SIMPLE_DIMENSIONS).find(key => SIMPLE_DIMENSIONS[key].includes(normaliseDimension(rule.dimension))) ??
+      null;
+
+/** Joins lists of lines, dropping case-insensitive duplicates, keeping order. */
+function unionLines(...texts) {
+  const seen = new Set();
+  const out = [];
+  for (const value of texts.flatMap(fromLines)) {
+    const key = value.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(value);
+  }
+  return out.join('\n');
+}
+
+/**
+ * Separates simple rules from custom ones, once, when a form is built.
+ *
+ * The previous version classified rules on every render instead, which broke
+ * two things. The "avoid" boxes rendered from the parsed rule, so every
+ * keystroke went through trim-and-drop-empty-lines and back: a space or a new
+ * line vanished the moment it was typed, and "Real Estate" or "المملكة العربية
+ * السعودية" could not be entered at all. And a custom rule reclassified itself
+ * mid-typing — enter "industry" as its dimension and the row disappeared.
+ *
+ * Splitting once means the boxes hold the text the person typed, and the lists
+ * hold only rules that were custom when the screen opened.
+ *
+ * It is also lossless. A value on a Good Fit rule that the ICP does not list
+ * joins the ICP rather than disappearing on save, and each excluded value
+ * remembers the reason it was stored with — the reason a seller reads (BR-07),
+ * which the old boxes overwrote with a generic label on the first keystroke.
+ */
+function splitRules(form) {
+  if (form.exclusions && form.exclusionMeta && form.fitMeta) return form;
+
+  const icp = { ...form.icp };
+  const fitMeta = {};
+  const inCustom = [];
+
+  for (const rule of form.inScopeRules ?? []) {
+    const key = simpleKey(rule);
+    if (!key) {
+      inCustom.push(rule);
+      continue;
+    }
+    icp[ICP_FIELD[key]] = unionLines(icp[ICP_FIELD[key]], rule.values);
+    fitMeta[key] ??= { weight: rule.weight, reason: rule.reason ?? '' };
+  }
+
+  const exclusions = { industry: '', location: '', companySize: '' };
+  const exclusionMeta = { industry: {}, location: {}, companySize: {} };
+  const outCustom = [];
+
+  for (const rule of form.outScopeRules ?? []) {
+    const key = simpleKey(rule);
+    if (!key) {
+      outCustom.push(rule);
+      continue;
+    }
+    exclusions[key] = unionLines(exclusions[key], rule.values);
+    for (const value of fromLines(rule.values)) {
+      exclusionMeta[key][value.toLowerCase()] ??= { weight: rule.weight, reason: rule.reason ?? '' };
+    }
+  }
+
+  return { ...form, icp, fitMeta, inScopeRules: inCustom, exclusions, exclusionMeta, outScopeRules: outCustom };
+}
+
+/** Good Fit rules from the ICP answers, keeping any weight or reason they had. */
+function simpleFitRules(form) {
+  return Object.keys(SIMPLE_DIMENSIONS)
+    .map(key => ({ key, values: fromLines(form.icp[ICP_FIELD[key]]) }))
+    .filter(item => item.values.length > 0)
+    .map(({ key, values }) => {
+      const meta = form.fitMeta?.[key];
+      return {
+        dimension: key,
+        operator: 'in',
+        values,
+        weight: Number(meta?.weight ?? DEFAULT_FIT_WEIGHT[key]),
+        ...(meta?.reason?.trim() ? { reason: meta.reason.trim() } : {}),
+      };
+    });
+}
+
+/**
+ * Exclusion rules from the "avoid" boxes.
+ *
+ * Values are grouped by the reason they were stored with, so a box holding
+ * values from two differently-explained rules writes two rules back rather than
+ * merging them under one explanation. A newly typed value carries no reason
+ * rather than an invented one: an empty reason is honest, a generic label is not.
+ */
+function simpleExclusionRules(form) {
+  const rules = [];
+
+  for (const key of Object.keys(SIMPLE_DIMENSIONS)) {
+    const groups = new Map();
+
+    for (const value of fromLines(form.exclusions?.[key])) {
+      const meta = form.exclusionMeta?.[key]?.[value.toLowerCase()];
+      const reason = meta?.reason?.trim() ?? '';
+      const weight = Number(meta?.weight ?? 1);
+      const group = `${weight}\u0000${reason}`;
+
+      if (!groups.has(group)) groups.set(group, { reason, weight, values: [] });
+      groups.get(group).values.push(value);
+    }
+
+    for (const { reason, weight, values } of groups.values()) {
+      rules.push({ dimension: key, operator: 'in', values, weight, ...(reason ? { reason } : {}) });
+    }
+  }
+
+  return rules;
+}
+
 function brainToForm(brain) {
   if (!brain) return blankForm();
+  return splitRules(buildForm(brain));
+}
+
+function buildForm(brain) {
 
   const profile = brain.profile ?? {};
   const icp = brain.icp ?? {};
@@ -91,6 +238,9 @@ function brainToForm(brain) {
     },
     inScopeRules: (brain.inScopeRules ?? []).map(ruleToForm),
     outScopeRules: (brain.outScopeRules ?? []).map(ruleToForm),
+    fitMeta: null,
+    exclusions: null,
+    exclusionMeta: null,
     salesKnowledge: {
       sellingPoints: toLines(knowledge.sellingPoints),
       pastWinnerPatterns: toLines(knowledge.pastWinnerPatterns),
@@ -128,13 +278,33 @@ function formToApi(form) {
       buyerRoles: fromLines(form.icp.buyerRoles),
       importantTraits: fromLines(form.icp.importantTraits),
     },
-    inScopeRules: form.inScopeRules.filter(rule => rule.dimension.trim()).map(ruleToApi),
-    outScopeRules: form.outScopeRules.filter(rule => rule.dimension.trim()).map(ruleToApi),
+    inScopeRules: [
+      ...simpleFitRules(form),
+      ...form.inScopeRules.filter(rule => rule.dimension.trim()).map(ruleToApi),
+    ],
+    outScopeRules: [
+      ...simpleExclusionRules(form),
+      ...form.outScopeRules.filter(rule => rule.dimension.trim()).map(ruleToApi),
+    ],
     salesKnowledge: {
       sellingPoints: fromLines(form.salesKnowledge.sellingPoints),
       pastWinnerPatterns: fromLines(form.salesKnowledge.pastWinnerPatterns),
       competitors: fromLines(form.salesKnowledge.competitors),
       commonObjections: objections,
+    },
+  };
+}
+
+function withCompanyDefaults(form, company) {
+  if (!company) return form;
+
+  return {
+    ...form,
+    profile: {
+      ...form.profile,
+      name: form.profile.name || company.name || '',
+      industry: form.profile.industry || company.industry || '',
+      websites: form.profile.websites || company.website || '',
     },
   };
 }
@@ -149,45 +319,47 @@ export default function Brain() {
   const [saved, setSaved] = useState(null);
   const [structuring, setStructuring] = useState(false);
   const [restored, setRestored] = useState(false);
+  const [step, setStep] = useState(0);
+  const [dirty, setDirty] = useState(false);
 
   const editable = can('brain:edit');
 
-  const load = () => {
+  const load = async () => {
     setLoading(true);
-    api
-      .brain()
-      .then(result => {
-        setBrain(result.data);
-        // A draft wins over the saved copy: it is what the person was typing
-        // when the tab closed, and the saved copy is one click away anyway.
-        const draft = readDraft('brain');
-        setForm(draft ?? brainToForm(result.data));
-        setRestored(Boolean(draft));
-        setError(null);
-      })
-      .catch(err => {
-        // A company that has not filled the brain in yet has no row, which is a
-        // starting state rather than a failure.
-        if (err.status === 404) {
-          setBrain(null);
-          const draft = readDraft('brain');
-          setForm(draft ?? blankForm());
-          setRestored(Boolean(draft));
-          setError(null);
-        } else {
-          setError(err);
-        }
-      })
-      .finally(() => setLoading(false));
+    const [brainResult, companyResult] = await Promise.allSettled([api.brain(), api.company()]);
+
+    try {
+      const stored = readDraft('brain');
+      const draft = stored ? splitRules(stored) : null;
+      const company = companyResult.status === 'fulfilled' ? companyResult.value.data : null;
+
+      if (brainResult.status === 'fulfilled') {
+        setBrain(brainResult.value.data);
+        setForm(draft ?? withCompanyDefaults(brainToForm(brainResult.value.data), company));
+      } else if (brainResult.reason?.status === 404) {
+        setBrain(null);
+        setForm(draft ?? withCompanyDefaults(blankForm(), company));
+      } else {
+        throw brainResult.reason;
+      }
+
+      setRestored(Boolean(draft));
+      setDirty(Boolean(draft));
+      setError(null);
+    } catch (err) {
+      setError(err);
+    } finally {
+      setLoading(false);
+    }
   };
 
-  useEffect(load, []);
+  useEffect(() => { void load(); }, []);
 
   // Persist on every keystroke rather than on an interval: the case this exists
   // for is the tab being closed or reloaded, which gives no warning.
   useEffect(() => {
-    if (!loading && form) writeDraft('brain', form);
-  }, [form, loading]);
+    if (!loading && form && dirty) writeDraft('brain', form);
+  }, [form, loading, dirty]);
 
   if (loading) return <Loading>{t('Loading the company brain…')}</Loading>;
   if (error && !form) return <ErrorNote error={error} />;
@@ -196,20 +368,41 @@ export default function Brain() {
     clearDraft('brain');
     setForm(brainToForm(brain));
     setRestored(false);
+    setDirty(false);
   };
 
-  const patch = (section, key, value) => setForm(current => ({ ...current, [section]: { ...current[section], [key]: value } }));
+  const markDirty = () => {
+    setDirty(true);
+    setSaved(null);
+  };
 
-  const patchRule = (listName, index, key, value) =>
+  const patch = (section, key, value) => {
+    markDirty();
+    setForm(current => ({ ...current, [section]: { ...current[section], [key]: value } }));
+  };
+
+  const patchRule = (listName, index, key, value) => {
+    markDirty();
     setForm(current => ({
       ...current,
       [listName]: current[listName].map((rule, position) => (position === index ? { ...rule, [key]: value } : rule)),
     }));
+  };
 
-  const addRule = listName => setForm(current => ({ ...current, [listName]: [...current[listName], emptyRule()] }));
+  const addRule = listName => {
+    markDirty();
+    setForm(current => ({ ...current, [listName]: [...current[listName], emptyRule()] }));
+  };
 
-  const removeRule = (listName, index) =>
+  const removeRule = (listName, index) => {
+    markDirty();
     setForm(current => ({ ...current, [listName]: current[listName].filter((_, position) => position !== index) }));
+  };
+
+  const setExclusionText = (key, value) => {
+    markDirty();
+    setForm(current => ({ ...current, exclusions: { ...current.exclusions, [key]: value } }));
+  };
 
   const save = async event => {
     event.preventDefault();
@@ -223,6 +416,7 @@ export default function Brain() {
       setForm(brainToForm(result.data));
       setSaved(new Date());
       setRestored(false);
+      setDirty(false);
       clearDraft('brain');
     } catch (err) {
       setError(err);
@@ -236,7 +430,7 @@ export default function Brain() {
     setError(null);
     try {
       const result = await api.structureBrain();
-      setBrain(result.data);
+      setBrain(result.data.brain ?? result.data);
     } catch (err) {
       setError(err);
     } finally {
@@ -244,20 +438,25 @@ export default function Brain() {
     }
   };
 
+  const steps = [t('What do you sell?'), t('Who is a good customer?'), t('Who should we avoid?')];
+  const canContinue = step === 0
+    ? form.profile.name.trim().length >= 2 && form.profile.description.trim().length >= 10
+    : step === 1
+      ? fromLines(form.icp.industries).length > 0 && fromLines(form.icp.locations).length > 0
+      : true;
+
   return (
     <form onSubmit={save} className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold text-slate-900">{t('Company Brain')}</h2>
-          <p className="text-xs text-slate-500">
-            {t('Everything downstream — scoring, fit, the questions the copilot asks — is derived from this.')}
-          </p>
+          <p className="text-xs text-slate-500">{t('Three quick steps. Your answers become targeting and scoring rules automatically.')}</p>
         </div>
         <div className="flex items-center gap-2">
           {restored && <Badge tone="amber">{t('Unsaved draft')}</Badge>}
+          {dirty && !restored && <Badge tone="amber">{t('Unsaved changes')}</Badge>}
           {saved && <span className="text-xs text-green-700">{t('Saved')} {saved.toLocaleTimeString()}</span>}
           {brain?.updatedAt && !saved && <span className="text-xs text-slate-400">{new Date(brain.updatedAt).toLocaleString()}</span>}
-          {editable && <Button type="submit" disabled={saving}>{saving ? t('Saving…') : t('Save brain')}</Button>}
         </div>
       </div>
 
@@ -277,97 +476,167 @@ export default function Brain() {
       )}
 
       <fieldset disabled={!editable || saving} className="space-y-4">
-        <Card title={t('Company basics')} subtitle={t('Required')}>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label={t('Company name')}>
-              <Input required minLength={2} value={form.profile.name} onChange={e => patch('profile', 'name', e.target.value)} />
-            </Field>
-            <Field label={t('Industry')} hint={t('Optional')}>
-              <Input value={form.profile.industry} onChange={e => patch('profile', 'industry', e.target.value)} />
-            </Field>
-            <Field label={t('Business model')}>
-              <Select value={form.profile.businessModel} onChange={e => patch('profile', 'businessModel', e.target.value)}>
-                <option value="B2B">B2B</option>
-                <option value="B2C">B2C</option>
-                <option value="BOTH">{t('Both')}</option>
-              </Select>
-            </Field>
-            <Field label={t('Websites')} hint={t('One URL per line')}>
-              <Textarea rows={2} value={form.profile.websites} onChange={e => patch('profile', 'websites', e.target.value)} />
-            </Field>
+        <nav className="grid grid-cols-3 gap-2" aria-label={t('Setup progress')}>
+          {steps.map((label, index) => (
+            <div
+              key={label}
+              className={`rounded-lg border px-3 py-2 text-start text-xs transition ${
+                index === step
+                  ? 'border-blue-500 bg-blue-50 font-semibold text-blue-800'
+                  : index < step
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                    : 'border-slate-200 bg-white text-slate-500'
+              }`}
+            >
+              <span className="me-1.5">{index + 1}.</span>{label}
+            </div>
+          ))}
+        </nav>
+
+        {step === 0 && (
+          <Card title={t('What do you sell?')} subtitle={t('One clear description is enough.')}>
+            <div className="space-y-4">
+              <Field label={t('Company name')} hint={t('Filled from your company profile when available.')}>
+                <Input required minLength={2} value={form.profile.name} onChange={e => patch('profile', 'name', e.target.value)} />
+              </Field>
+              <Field label={t('Describe what you sell and the problem it solves')} hint={t('A couple of sentences is plenty.')}>
+                <Textarea
+                  rows={5}
+                  required
+                  minLength={10}
+                  value={form.profile.description}
+                  onChange={e => patch('profile', 'description', e.target.value)}
+                  placeholder={t('We help growing retailers manage paid media and creative without building a large in-house team.')}
+                />
+              </Field>
+            </div>
+          </Card>
+        )}
+
+        {step === 1 && (
+          <Card title={t('Who is a good customer?')} subtitle={t('These answers automatically become your Good Fit rules and campaign defaults.')}>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label={t('Target industries')} hint={t('One per line — at least one')}>
+                <Textarea rows={4} required value={form.icp.industries} onChange={e => patch('icp', 'industries', e.target.value)} placeholder={t('Retail\nHospitality')} />
+              </Field>
+              <Field label={t('Target locations')} hint={t('One per line — at least one')}>
+                <Textarea rows={4} required value={form.icp.locations} onChange={e => patch('icp', 'locations', e.target.value)} placeholder={t('Egypt\nSaudi Arabia')} />
+              </Field>
+              <Field label={t('Company sizes')} hint={t('Optional. One per line, e.g. 11-50')}>
+                <Textarea rows={3} value={form.icp.companySizes} onChange={e => patch('icp', 'companySizes', e.target.value)} placeholder={'11-50\n51-200'} />
+              </Field>
+              <Field label={t('Who usually makes the buying decision?')} hint={t('Optional. Add job titles, one per line.')}>
+                <Textarea rows={3} value={form.icp.buyerRoles} onChange={e => patch('icp', 'buyerRoles', e.target.value)} placeholder={t('Marketing Director\nFounder')} />
+              </Field>
+            </div>
+          </Card>
+        )}
+
+        {step === 2 && (
+          <Card title={t('Who should we avoid?')} subtitle={t('Optional. Leave everything blank if you do not need exclusions yet.')}>
+            <div className="grid gap-4 sm:grid-cols-3">
+              <Field label={t('Excluded industries')} hint={t('One per line')}>
+                <Textarea
+                  rows={4}
+                  value={form.exclusions.industry}
+                  onChange={e => setExclusionText('industry', e.target.value)}
+                />
+              </Field>
+              <Field label={t('Excluded locations')} hint={t('One per line')}>
+                <Textarea
+                  rows={4}
+                  value={form.exclusions.location}
+                  onChange={e => setExclusionText('location', e.target.value)}
+                />
+              </Field>
+              <Field label={t('Excluded company sizes')} hint={t('One per line')}>
+                <Textarea
+                  rows={4}
+                  value={form.exclusions.companySize}
+                  onChange={e => setExclusionText('companySize', e.target.value)}
+                />
+              </Field>
+            </div>
+
+            <div className="mt-4 rounded-lg bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+              {t('Ready to save. The system will create your scoring rules automatically.')}
+            </div>
+          </Card>
+        )}
+
+        <div className="flex items-center justify-between gap-3">
+          <Button type="button" variant="secondary" disabled={step === 0} onClick={() => setStep(current => Math.max(0, current - 1))}>
+            {t('Back')}
+          </Button>
+          <div className="flex items-center gap-3">
+            {saved && (
+              <span role="status" className="rounded-lg bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-800">
+                {t('Company Brain saved successfully.')}
+              </span>
+            )}
+            {step < steps.length - 1 ? (
+              <Button type="button" disabled={!canContinue} onClick={() => setStep(current => Math.min(steps.length - 1, current + 1))}>
+                {t('Continue')}
+              </Button>
+            ) : (
+              <Button type="submit" disabled={saving || (!dirty && Boolean(brain))}>
+                {saving ? t('Saving…') : !dirty && brain ? t('Saved') : t('Save and finish')}
+              </Button>
+            )}
           </div>
+        </div>
 
-          <Field label={t('What the company does')} hint={t('At least 10 characters — this is the text the AI reasons over')}>
-            <Textarea rows={4} required minLength={10} value={form.profile.description} onChange={e => patch('profile', 'description', e.target.value)} />
-          </Field>
+        <details className="rounded-xl border border-slate-200 bg-white shadow-sm">
+          <summary className="cursor-pointer px-5 py-4 text-sm font-medium text-slate-700">
+            {t('Advanced details')} <span className="font-normal text-slate-400">{t('(optional)')}</span>
+          </summary>
+          <div className="space-y-4 border-t border-slate-100 p-5">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label={t('Industry')} hint={t('Your company industry, not the customer industry.')}>
+                <Input value={form.profile.industry} onChange={e => patch('profile', 'industry', e.target.value)} />
+              </Field>
+              <Field label={t('Websites')} hint={t('One URL per line')}>
+                <Textarea rows={2} value={form.profile.websites} onChange={e => patch('profile', 'websites', e.target.value)} />
+              </Field>
+              <Field label={t('Traits that matter')} hint={t('One per line')}>
+                <Textarea rows={3} value={form.icp.importantTraits} onChange={e => patch('icp', 'importantTraits', e.target.value)} />
+              </Field>
+              <Field label={t('Who it sells to, in a sentence')} hint={t('Optional')}>
+                <Textarea rows={3} value={form.profile.targetSummary} onChange={e => patch('profile', 'targetSummary', e.target.value)} />
+              </Field>
+            </div>
 
-          <Field label={t('Who it sells to, in a sentence')} hint={t('Optional')}>
-            <Textarea rows={2} value={form.profile.targetSummary} onChange={e => patch('profile', 'targetSummary', e.target.value)} />
-          </Field>
-        </Card>
+            <RuleList
+              title={t('Custom Good Fit rules')}
+              subtitle={t('Only use this when industry, location and size are not enough.')}
+              rules={form.inScopeRules}
+              onChange={(index, key, value) => patchRule('inScopeRules', index, key, value)}
+              onAdd={() => addRule('inScopeRules')}
+              onRemove={index => removeRule('inScopeRules', index)}
+            />
 
-        <Card title={t('Ideal customer')} subtitle={t('Industries and locations are required')}>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label={t('Customer type')}>
-              <Select value={form.icp.customerType} onChange={e => patch('icp', 'customerType', e.target.value)}>
-                <option value="B2B">B2B</option>
-                <option value="B2C">B2C</option>
-              </Select>
-            </Field>
-            <Field label={t('Company sizes')} hint={t('One per line, e.g. 11-50')}>
-              <Textarea rows={3} value={form.icp.companySizes} onChange={e => patch('icp', 'companySizes', e.target.value)} />
-            </Field>
-            <Field label={t('Target industries')} hint={t('One per line — at least one')}>
-              <Textarea rows={4} required value={form.icp.industries} onChange={e => patch('icp', 'industries', e.target.value)} />
-            </Field>
-            <Field label={t('Target locations')} hint={t('One per line — at least one')}>
-              <Textarea rows={4} required value={form.icp.locations} onChange={e => patch('icp', 'locations', e.target.value)} />
-            </Field>
-            <Field label={t('Buyer roles')} hint={t('One per line')}>
-              <Textarea rows={3} value={form.icp.buyerRoles} onChange={e => patch('icp', 'buyerRoles', e.target.value)} />
-            </Field>
-            <Field label={t('Traits that matter')} hint={t('One per line')}>
-              <Textarea rows={3} value={form.icp.importantTraits} onChange={e => patch('icp', 'importantTraits', e.target.value)} />
-            </Field>
+            <RuleList
+              title={t('Custom exclusion rules')}
+              subtitle={t('Only use this for exclusions that are not an industry, location or company size.')}
+              rules={form.outScopeRules}
+              onChange={(index, key, value) => patchRule('outScopeRules', index, key, value)}
+              onAdd={() => addRule('outScopeRules')}
+              onRemove={index => removeRule('outScopeRules', index)}
+            />
+
+            <Card title={t('Improve the sales copilot')} subtitle={t('Optional. You can come back to this after setup.')}>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label={t('Selling points')} hint={t('One per line')}>
+                  <Textarea rows={4} value={form.salesKnowledge.sellingPoints} onChange={e => patch('salesKnowledge', 'sellingPoints', e.target.value)} />
+                </Field>
+                <Field label={t('Past winner patterns')} hint={t('One per line')}>
+                  <Textarea rows={4} value={form.salesKnowledge.pastWinnerPatterns} onChange={e => patch('salesKnowledge', 'pastWinnerPatterns', e.target.value)} />
+                </Field>
+              </div>
+              <Objections items={form.salesKnowledge.commonObjections} onChange={items => patch('salesKnowledge', 'commonObjections', items)} />
+            </Card>
           </div>
-        </Card>
-
-        <RuleList
-          title={t('Good Fit rules')}
-          subtitle={t('At least one is required — these decide Customer Fit')}
-          rules={form.inScopeRules}
-          onChange={(index, key, value) => patchRule('inScopeRules', index, key, value)}
-          onAdd={() => addRule('inScopeRules')}
-          onRemove={index => removeRule('inScopeRules', index)}
-        />
-
-        <RuleList
-          title={t('Bad Fit rules')}
-          subtitle={t('Optional — a match here marks a lead Wrong Fit, and the reason is shown to the seller (BR-07)')}
-          rules={form.outScopeRules}
-          onChange={(index, key, value) => patchRule('outScopeRules', index, key, value)}
-          onAdd={() => addRule('outScopeRules')}
-          onRemove={index => removeRule('outScopeRules', index)}
-        />
-
-        <Card title={t('Sales knowledge')} subtitle={t('Optional — used by the copilot, not by scoring')}>
-          <div className="grid gap-3 sm:grid-cols-3">
-            <Field label={t('Selling points')} hint={t('One per line')}>
-              <Textarea rows={4} value={form.salesKnowledge.sellingPoints} onChange={e => patch('salesKnowledge', 'sellingPoints', e.target.value)} />
-            </Field>
-            <Field label={t('Past winner patterns')} hint={t('One per line')}>
-              <Textarea rows={4} value={form.salesKnowledge.pastWinnerPatterns} onChange={e => patch('salesKnowledge', 'pastWinnerPatterns', e.target.value)} />
-            </Field>
-            <Field label={t('Competitors')} hint={t('One per line')}>
-              <Textarea rows={4} value={form.salesKnowledge.competitors} onChange={e => patch('salesKnowledge', 'competitors', e.target.value)} />
-            </Field>
-          </div>
-
-          <Objections
-            items={form.salesKnowledge.commonObjections}
-            onChange={items => patch('salesKnowledge', 'commonObjections', items)}
-          />
-        </Card>
+        </details>
       </fieldset>
 
       <Structured brain={brain} onStructure={structure} busy={structuring} canStructure={editable} />

@@ -96,13 +96,14 @@ function CreateCampaign({ onCancel, onCreated }) {
   const [services, setServices] = useState([]);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
+  const draftRef = useRef(readDraft('campaign'));
   const [form, setForm] = useState(
     () =>
-      readDraft('campaign') ?? {
+      draftRef.current ?? {
         name: '',
         serviceId: '',
-        industries: 'Retail, Hospitality',
-        locations: 'Egypt',
+        industries: '',
+        locations: '',
         companySizes: '',
         qualityMode: 'BALANCED',
         requestedLeads: 10,
@@ -114,10 +115,22 @@ function CreateCampaign({ onCancel, onCreated }) {
   useEffect(() => writeDraft('campaign', form), [form]);
 
   useEffect(() => {
-    api.services()
-      .then(result => {
-        setServices(result.data);
-        setForm(current => ({ ...current, serviceId: current.serviceId || (result.data[0]?.id ?? '') }));
+    Promise.all([
+      api.services(),
+      api.brain().catch(err => (err.status === 404 ? { data: null } : Promise.reject(err))),
+    ])
+      .then(([serviceResult, brainResult]) => {
+        setServices(serviceResult.data);
+        const icp = brainResult.data?.icp ?? {};
+        const asList = value => (Array.isArray(value) ? value.join(', ') : '');
+
+        setForm(current => ({
+          ...current,
+          serviceId: current.serviceId || (serviceResult.data[0]?.id ?? ''),
+          industries: current.industries || asList(icp.industries),
+          locations: current.locations || asList(icp.locations),
+          companySizes: current.companySizes || asList(icp.companySizes),
+        }));
       })
       .catch(setError);
   }, []);

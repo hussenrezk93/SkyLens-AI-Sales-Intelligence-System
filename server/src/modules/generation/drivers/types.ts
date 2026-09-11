@@ -68,6 +68,17 @@ export interface DiscoveryResult {
   searchCalls: number;
   /** What was actually asked, kept for the auditable Source Run (BRD 17). */
   requestPayload: Record<string, unknown>;
+  /**
+   * Model spend, for a driver that calls a model itself. The job records it
+   * against the budget (BR-15); a driver with no model cost leaves it out.
+   */
+  usage?: {
+    provider: string;
+    model: string;
+    inputTokens: number;
+    outputTokens: number;
+    durationMs: number;
+  };
 }
 
 export interface SourceDriver {

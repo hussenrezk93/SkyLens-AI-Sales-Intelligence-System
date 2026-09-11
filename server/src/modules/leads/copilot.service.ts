@@ -144,7 +144,7 @@ export async function getCopilot(
       profile: asJsonObject(asJsonObject(brain.profileJson).raw),
       // FR-CB-02 — who decides a purchase here, so the copilot can suggest
       // asking for the right person rather than pitching whoever answered.
-      buyerRoles: asJsonArray(asJsonObject(brain.icpJson).buyerRoles),
+      buyerRoles: asJsonArray(asJsonObject(asJsonObject(brain.icpJson).raw).buyerRoles),
       sellingPoints: asJsonArray(knowledge.sellingPoints),
       commonObjections: asJsonArray(knowledge.commonObjections),
       pastWinnerPatterns: asJsonArray(knowledge.pastWinnerPatterns),

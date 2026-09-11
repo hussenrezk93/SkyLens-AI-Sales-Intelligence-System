@@ -6,6 +6,7 @@ import { driverFor, discoveryIsSimulated } from './drivers/registry.js';
 import { mergeByCanonicalKey } from './pipeline/canonical.js';
 import { assess, type FitRule } from './pipeline/assess.js';
 import { isDecisionMaker } from './pipeline/decision-maker.js';
+import { recordExternalUsage } from '../../ai/run.js';
 import {
   applyRulesToCandidate,
   applyRulesToQuery,
@@ -139,7 +140,7 @@ export async function runJob(options: StartJobOptions): Promise<void> {
 
     // FR-CB-02 — the roles the tenant says decide a purchase. Used when a
     // connector hands over a contact without judging whether it is one.
-    const buyerRoles = asStringList(asJsonObject(brain?.icpJson).buyerRoles);
+    const buyerRoles = asStringList(asJsonObject(asJsonObject(brain?.icpJson).raw).buyerRoles);
     const searchContext = asJsonObject(structured.searchContext);
 
     // BR-11 / FR-DD-01 — only ACCEPTED insights reach this point, and they are
@@ -182,6 +183,7 @@ export async function runJob(options: StartJobOptions): Promise<void> {
     const discovered: Array<DiscoveredCandidate & { connectorId: string }> = [];
     let searchCalls = 0;
     let simulated = false;
+    let successfulSources = 0;
 
     for (const source of activeSources) {
       if (token.cancelled) break;
@@ -204,7 +206,26 @@ export async function runJob(options: StartJobOptions): Promise<void> {
         simulated = simulated || driver.simulated;
 
         const result = await driver.discover(query, asJsonObject(connector.config));
+        successfulSources += 1;
         searchCalls += result.searchCalls;
+
+        // BR-15 - discovery is the most expensive stage of a job, and a driver
+        // that calls a model itself bypasses runAi. Record it the same way, or
+        // the budget cap never sees it.
+        if (result.usage || result.searchCalls > 0) {
+          await recordExternalUsage(
+            { companyId, campaignId, jobId },
+            {
+              operation: 'DISCOVERY',
+              provider: result.usage?.provider ?? connector.provider.toLowerCase(),
+              model: result.usage?.model ?? 'search',
+              inputTokens: result.usage?.inputTokens ?? 0,
+              outputTokens: result.usage?.outputTokens ?? 0,
+              searchCalls: result.searchCalls,
+              durationMs: result.usage?.durationMs ?? Date.now() - runStartedAt,
+            },
+          );
+        }
         discovered.push(...result.candidates.map(candidate => ({ ...candidate, connectorId: connector.id })));
 
         await prisma.sourceRun.update({
@@ -239,6 +260,16 @@ export async function runJob(options: StartJobOptions): Promise<void> {
 
     // BR-13 / FR-DD-05 — duplicates inside one job become a single candidate
     // with the union of what each source knew.
+    if (token.cancelled) {
+      await finish(jobId, 'PARTIAL', 'Cancelled while running');
+      return;
+    }
+
+    if (successfulSources === 0) {
+      await fail(jobId, 'Every configured discovery source failed. Check source errors, credentials and quota.');
+      return;
+    }
+
     const merged = mergeByCanonicalKey(discovered).slice(0, remaining);
 
     await prisma.generationJob.update({
@@ -620,4 +651,3 @@ export const stageOrder: GenerationStage[] = [
   'DONE',
 ];
 
-export const simulationActive = (): boolean => discoveryIsSimulated() && !env.ALLOW_SIMULATED_DISCOVERY;

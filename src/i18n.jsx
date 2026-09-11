@@ -67,6 +67,51 @@ const AR = {
   'are fabricated and can never reach Qualified.': 'مُختلقة ولا يمكن أن تصل إلى حالة "مؤهّل".',
 
   // --- Company Brain -------------------------------------------------------
+  'Three quick steps. Your answers become targeting and scoring rules automatically.':
+    'ثلاث خطوات سريعة. إجاباتك تتحول تلقائيًا إلى استهداف وقواعد تقييم.',
+  'What do you sell?': 'ماذا تبيع؟',
+  'Who is a good customer?': 'من هو العميل المناسب؟',
+  'Who should we avoid?': 'من يجب استبعاده؟',
+  'Setup progress': 'خطوات الإعداد',
+  'One clear description is enough.': 'وصف واحد واضح يكفي.',
+  'Filled from your company profile when available.': 'يُملأ تلقائيًا من ملف الشركة عند توفره.',
+  'Describe what you sell and the problem it solves': 'اشرح ماذا تبيع وما المشكلة التي تحلها',
+  'A couple of sentences is plenty.': 'جملتان واضحتان كافيتان.',
+  'We help growing retailers manage paid media and creative without building a large in-house team.':
+    'نساعد شركات التجزئة النامية في إدارة الإعلانات والمحتوى دون بناء فريق داخلي كبير.',
+  'These answers automatically become your Good Fit rules and campaign defaults.':
+    'هذه الإجابات تتحول تلقائيًا إلى قواعد ملاءمة وقيم افتراضية للحملات.',
+  'Who usually makes the buying decision?': 'من يتخذ قرار الشراء عادةً؟',
+  'Optional. Add job titles, one per line.': 'اختياري. أضف المناصب، منصبًا في كل سطر.',
+  'Marketing Director\nFounder': 'مدير التسويق\nالمؤسس',
+  'Retail\nHospitality': 'التجزئة\nالضيافة',
+  'Egypt\nSaudi Arabia': 'مصر\nالسعودية',
+  'Optional. Leave everything blank if you do not need exclusions yet.':
+    'اختياري. اترك الحقول فارغة إذا لم تحتج إلى استبعادات الآن.',
+  'Excluded industries': 'مجالات مستبعدة',
+  'Excluded locations': 'مواقع مستبعدة',
+  'Excluded company sizes': 'أحجام شركات مستبعدة',
+  'Excluded industry': 'مجال مستبعد',
+  'Excluded location': 'موقع مستبعد',
+  'Excluded company size': 'حجم شركة مستبعد',
+  'Ready to save. The system will create your scoring rules automatically.':
+    'جاهز للحفظ. النظام سينشئ قواعد التقييم تلقائيًا.',
+  Back: 'السابق',
+  Continue: 'متابعة',
+  'Save and finish': 'حفظ وإنهاء',
+  'Company Brain saved successfully.': 'تم حفظ عقل الشركة بنجاح.',
+  'Unsaved changes': 'تغييرات غير محفوظة',
+  'Advanced details': 'تفاصيل متقدمة',
+  '(optional)': '(اختياري)',
+  'Your company industry, not the customer industry.': 'مجال شركتك أنت، وليس مجال العميل.',
+  'Custom Good Fit rules': 'قواعد ملاءمة مخصصة',
+  'Only use this when industry, location and size are not enough.':
+    'استخدمها فقط عندما لا يكفي المجال والموقع والحجم.',
+  'Custom exclusion rules': 'قواعد استبعاد مخصصة',
+  'Only use this for exclusions that are not an industry, location or company size.':
+    'استخدمها فقط للاستبعادات التي لا تعتمد على المجال أو الموقع أو حجم الشركة.',
+  'Improve the sales copilot': 'تحسين مساعد المبيعات',
+  'Optional. You can come back to this after setup.': 'اختياري. يمكنك الرجوع إليه بعد الإعداد.',
   'Everything downstream — scoring, fit, the questions the copilot asks — is derived from this.':
     'كل ما يأتي بعد ذلك — التقييم والملاءمة والأسئلة التي يطرحها المساعد — مشتق من هنا.',
   'Save brain': 'حفظ العقل',

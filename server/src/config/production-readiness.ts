@@ -1,6 +1,5 @@
 import { env, isProduction } from './env.js';
 import { logger } from '../core/logger.js';
-import { discoveryIsSimulated } from '../modules/generation/drivers/registry.js';
 
 /**
  * Refuses to start a production process on development settings.
@@ -48,6 +47,14 @@ function collect(): ReadinessProblem[] {
     problems.push({ setting: 'GEMINI_API_KEY', problem: 'AI_PROVIDER is gemini but no key is set.', fix: 'Create a key at https://aistudio.google.com/apikey and set GEMINI_API_KEY.' });
   }
 
+  if (env.AI_PROVIDER !== 'gemini' && !env.GEMINI_API_KEY) {
+    problems.push({
+      setting: 'GEMINI_API_KEY',
+      problem: 'The live WEB_SEARCH discovery source uses Gemini Google Search, but no key is set.',
+      fix: 'Create a key at https://aistudio.google.com/apikey and set GEMINI_API_KEY.',
+    });
+  }
+
   // A warning, not a refusal. A long-lived AI Studio key starts with `AIza`,
   // but other Google credential formats do authenticate against this API — one
   // was tested against it directly — so refusing the start would block a
@@ -57,25 +64,6 @@ function collect(): ReadinessProblem[] {
     logger.warn(
       'GEMINI_API_KEY is not in the long-lived AI Studio format (which starts with "AIza"). If it is a short-lived ' +
         'token it will authenticate now and expire without warning. Create a durable key at https://aistudio.google.com/apikey',
-    );
-  }
-
-  if (env.ALLOW_SIMULATED_DISCOVERY) {
-    problems.push({
-      setting: 'ALLOW_SIMULATED_DISCOVERY',
-      problem:
-        'Simulated discovery is enabled. Lead generation would fabricate companies and file them against a real tenant (BR-05).',
-      fix: 'Remove ALLOW_SIMULATED_DISCOVERY, and register a real source driver.',
-    });
-  }
-
-  if (discoveryIsSimulated() && !env.ALLOW_SIMULATED_DISCOVERY) {
-    // Not fatal on its own: the registry already refuses to simulate in
-    // production. Generation will fail cleanly rather than lie, which is the
-    // correct behaviour — but it is worth saying out loud at startup.
-    logger.warn(
-      'No real source driver is registered. Lead generation will fail with UNPROCESSABLE until one is added to ' +
-        'server/src/modules/generation/drivers/registry.ts. It will not fall back to simulated results.',
     );
   }
 
@@ -126,6 +114,14 @@ function collect(): ReadinessProblem[] {
       problem:
         'No OpenAI token prices are configured. Spend would be recorded as zero, so the budget cap would never fire (BR-15).',
       fix: 'Set AI_PRICING_JSON from the provider\'s current price list.',
+    });
+  }
+
+  if (env.AI_SEARCH_CALL_COST === 0) {
+    problems.push({
+      setting: 'AI_SEARCH_CALL_COST',
+      problem: 'Search-call cost is zero, so grounded discovery spend would not count toward the budget cap.',
+      fix: 'Set AI_SEARCH_CALL_COST to the current billed cost per grounded search call.',
     });
   }
 
