@@ -1,45 +1,174 @@
 import React, { useEffect, useState } from 'react';
-import './style.css';
 import { createRoot } from 'react-dom/client';
+import './style.css';
+import { api, getSession, login, logout, onSessionChange } from './api.js';
+import { Badge, Button, ErrorNote, Field, Input } from './ui.jsx';
+import Dashboard from './views/Dashboard.jsx';
+import Campaigns from './views/Campaigns.jsx';
+import Leads from './views/Leads.jsx';
+import Learning from './views/Learning.jsx';
+import Budget from './views/Budget.jsx';
+
+/**
+ * Preview UI for the SkyLens AI Sales Intelligence backend.
+ *
+ * Built to make what the API does visible, in white and blue, and expected to
+ * be replaced once a real design arrives — so it is deliberately plain. What it
+ * does take seriously is the rules the backend enforces: simulated leads are
+ * labelled, actions the role cannot perform are hidden rather than failing, and
+ * inferences are shown as inferences.
+ */
+
+const NAV = [
+  { id: 'dashboard', label: 'Dashboard', permission: 'dashboard:view' },
+  { id: 'campaigns', label: 'Campaigns', permission: 'campaign:view' },
+  { id: 'leads', label: 'Leads', permission: 'lead:view' },
+  { id: 'learning', label: 'Learning', permission: 'learning:view' },
+  { id: 'budget', label: 'Budget', permission: 'budget:view-summary' },
+];
 
 function App() {
-    const [status, setStatus] = useState(null);
-    const [error, setError] = useState('');
+  const [session, setSession] = useState(getSession());
+  const [view, setView] = useState('dashboard');
+  const [campaignFilter, setCampaignFilter] = useState(null);
 
-    useEffect(() => {
-        const controller = new AbortController();
-        fetch('/api/v1/health', { signal: controller.signal, headers: { Accept: 'application/json' } })
-            .then(response => {
-                if (!response.ok) throw new Error('The backend could not be reached.');
-                return response.json();
-            })
-            .then(payload => setStatus(payload.data))
-            .catch(error => { if (error.name !== 'AbortError') setError(error.message); });
-        return () => controller.abort();
-    }, []);
+  useEffect(() => onSessionChange(setSession), []);
 
-    return (
-        <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center px-6 py-16">
-            <section className="w-full max-w-3xl">
-                <p className="text-xs font-semibold uppercase tracking-[0.3em] text-emerald-400">Development workspace</p>
-                <h1 className="mt-5 text-5xl font-semibold tracking-tight">AI Sales Intelligence</h1>
-                <p className="mt-5 max-w-xl text-lg text-slate-400">Your foundation for smarter sales. Node.js and Express power the backend, with a React interface built using Vite.</p>
-                <div className="mt-10 grid gap-4 sm:grid-cols-3">
-                    {[
-                        ['Frontend', 'React is running'],
-                        ['Backend', error || (status ? `API ${status.status}` : 'Connecting…')],
-                        ['Runtime', error ? 'Unavailable' : status ? status.runtime : 'Checking…'],
-                    ].map(([label, value]) => (
-                        <div key={label} className="rounded-2xl border border-slate-800 bg-slate-900 p-6">
-                            <p className="text-sm text-slate-400">{label}</p>
-                            <p className="mt-3 font-medium">{value}</p>
-                        </div>
-                    ))}
-                </div>
-                <p role="status" className="mt-8 text-sm text-emerald-400">{error ? error : status ? 'All systems connected. Ready to build.' : 'Checking your local services…'}</p>
-            </section>
-        </main>
-    );
+  if (!session) return <SignIn />;
+
+  const allowed = NAV.filter(item => session.user.permissions.includes(item.permission));
+
+  const openLeads = campaignId => {
+    setCampaignFilter(campaignId);
+    setView('leads');
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50">
+      <header className="border-b border-slate-200 bg-white">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-6 py-3">
+          <div className="flex items-center gap-3">
+            <div className="flex size-8 items-center justify-center rounded-lg bg-blue-600 text-sm font-bold text-white">S</div>
+            <div>
+              <div className="text-sm font-semibold text-slate-900">SkyLens AI Sales Intelligence</div>
+              <div className="text-xs text-slate-500">{session.user.company.name}</div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <div className="text-right">
+              <div className="text-sm font-medium text-slate-800">{session.user.name}</div>
+              <div className="text-xs text-slate-500">{session.user.role.toLowerCase()}</div>
+            </div>
+            <Button variant="secondary" onClick={logout}>Sign out</Button>
+          </div>
+        </div>
+
+        <nav className="mx-auto flex max-w-7xl gap-1 px-6">
+          {allowed.map(item => (
+            <button
+              key={item.id}
+              onClick={() => { setView(item.id); if (item.id !== 'leads') setCampaignFilter(null); }}
+              className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium transition ${
+                view === item.id
+                  ? 'border-blue-600 text-blue-700'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </nav>
+      </header>
+
+      <SimulationNotice />
+
+      <main className="mx-auto max-w-7xl px-6 py-6">
+        {view === 'dashboard' && <Dashboard />}
+        {view === 'campaigns' && <Campaigns onOpenLeads={openLeads} />}
+        {view === 'leads' && <Leads campaignId={campaignFilter} onClearCampaign={() => setCampaignFilter(null)} />}
+        {view === 'learning' && <Learning />}
+        {view === 'budget' && <Budget />}
+      </main>
+    </div>
+  );
+}
+
+/**
+ * BR-05 — the product must never let fabricated data pass as real.
+ *
+ * Shown site-wide when the AI provider is the mock, because that is a property
+ * of the whole session rather than of one screen.
+ */
+function SimulationNotice() {
+  const [simulated, setSimulated] = useState(false);
+
+  useEffect(() => {
+    api.readiness()
+      .then(result => setSimulated(Boolean(result.data.aiSimulated)))
+      .catch(() => setSimulated(false));
+  }, []);
+
+  if (!simulated) return null;
+
+  return (
+    <div className="border-b border-amber-200 bg-amber-50 px-6 py-2 text-center text-xs text-amber-900">
+      <strong>Simulated mode.</strong> No AI key is configured, and no real source connector is registered — companies
+      named <code>[SIMULATED]</code> are fabricated and can never reach Qualified.
+    </div>
+  );
+}
+
+function SignIn() {
+  const [email, setEmail] = useState('admin@skylens.local');
+  const [password, setPassword] = useState('Admin!2345');
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const submit = async event => {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await login(email, password);
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-slate-50 px-6">
+      <form onSubmit={submit} className="w-full max-w-sm space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div className="text-center">
+          <div className="mx-auto mb-3 flex size-10 items-center justify-center rounded-xl bg-blue-600 text-lg font-bold text-white">S</div>
+          <h1 className="text-base font-semibold text-slate-900">SkyLens AI Sales Intelligence</h1>
+          <p className="mt-1 text-xs text-slate-500">Sign in to continue</p>
+        </div>
+
+        <ErrorNote error={error} onDismiss={() => setError(null)} />
+
+        <Field label="Email">
+          <Input type="email" required value={email} onChange={e => setEmail(e.target.value)} autoComplete="username" />
+        </Field>
+        <Field label="Password">
+          <Input type="password" required value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" />
+        </Field>
+
+        <Button type="submit" disabled={busy} className="w-full">{busy ? 'Signing in…' : 'Sign in'}</Button>
+
+        <div className="border-t border-slate-100 pt-3 text-center text-xs text-slate-400">
+          Seeded accounts
+          <div className="mt-1 flex justify-center gap-2">
+            <Badge tone="blue">admin@skylens.local</Badge>
+            <Badge tone="slate">sales@skylens.local</Badge>
+          </div>
+          <div className="mt-1">Admin!2345 · Sales!2345</div>
+        </div>
+      </form>
+    </div>
+  );
 }
 
 createRoot(document.getElementById('root')).render(<App />);

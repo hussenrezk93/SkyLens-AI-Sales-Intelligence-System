@@ -115,7 +115,9 @@ connection is down.
 | `npm run db:migrate` | Create and apply a migration during development |
 | `npm run db:deploy` | Apply pending migrations (CI / production) |
 | `npm run db:push` | Push the schema without a migration (throwaway databases only) |
-| `npm run db:seed` | Load the demo tenant |
+| `npm run db:seed` | Load the **demo** tenant (refused in production) |
+| `npm run db:bootstrap` | Create the first real tenant and admin from `BOOTSTRAP_*` |
+| `npm run deploy` | Apply migrations, then compile the API |
 | `npm run db:studio` | Browse the data in Prisma Studio |
 | `npm run db:reset` | Drop, re-migrate and re-seed |
 | `npm run prisma:generate` | Regenerate the client after a schema change |
@@ -922,6 +924,66 @@ the Prisma client, SPA mounting) and provider-error paths that need a real netwo
 failure to reach honestly. Service-layer error branches sit at 63-77% and are the next
 place worth attention.
 
+
+
+---
+
+## Going to production
+
+The server **refuses to start** in production on development settings. Every check exists
+because the failure it prevents is silent: a server on the mock provider answers every
+request successfully and invents the answer. Refusals, not warnings.
+
+### Two things block a real deployment today
+
+1. **An AI key.** `AI_PROVIDER=mock` is refused. Set `anthropic` or `openai` with the
+   matching key.
+2. **A source connector.** There is no real driver — BRD section 16 leaves the choice of
+   connectors and their API agreements to technical design. Until one is registered in
+   `server/src/modules/generation/drivers/registry.ts`, lead generation fails with
+   `UNPROCESSABLE`. **It does not fall back to simulated results**, and
+   `ALLOW_SIMULATED_DISCOVERY` must stay false — turning it on files fabricated companies
+   against a real tenant (BR-05).
+
+Everything else — auth, campaigns, leads, outcomes, feedback, learning, budget, dashboard
+— runs without either.
+
+### Deploy
+
+```bash
+cp .env.production.example .env     # then fill it in
+npm ci
+npm run deploy                      # migrate, then compile
+npm run db:bootstrap                # once: one tenant, one admin, no demo data
+npm start
+```
+
+`npm run db:seed` loads the **demo** tenant and refuses to run with `NODE_ENV=production`.
+Use `db:bootstrap`, which reads `BOOTSTRAP_*` from the environment and creates nothing but
+the first tenant and administrator — a production database should hold only what the
+business put there.
+
+### What the startup gate refuses
+
+| Setting | Refused when | Why it matters |
+|---|---|---|
+| `AI_PROVIDER` | it is `mock` | Every AI answer would be fabricated, reported as success |
+| `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | missing for the selected provider | The first AI call fails at runtime instead of at boot |
+| `ALLOW_SIMULATED_DISCOVERY` | it is true | Fabricated companies would be filed against a real tenant |
+| `JWT_SECRET` | missing, or under 48 characters | Forgeable sessions |
+| `DATABASE_URL` | missing, or connecting as `postgres` | The API would hold cluster-admin rights |
+| `CORS_ORIGINS` | empty, or containing localhost | Empty allows every origin |
+| `AI_PRICING_JSON` | missing while on OpenAI | Spend records as zero, so the budget cap never fires (BR-15) |
+
+Run `NODE_ENV=production npm start` locally to see exactly what a deploy would reject.
+
+### Still open
+
+| | |
+|---|---|
+| **Data retention** (BRD 16) | No retention or deletion policy exists for evidence, sales notes or AI usage logs. BRD section 11 (Privacy) expects one. |
+| **Durable job queue** | Generation runs in-process. Interrupted jobs are recovered as `PARTIAL` at startup and can be retried, which is adequate for a single node — a multi-node deployment needs a real queue. |
+| **`/docs`** | Loads its renderer from a CDN, so it needs network access. The API itself does not. |
 
 ---
 

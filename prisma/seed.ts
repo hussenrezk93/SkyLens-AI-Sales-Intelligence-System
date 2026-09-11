@@ -18,6 +18,20 @@ if (!connectionString) {
   throw new Error('DATABASE_URL is not set. Copy .env.example to .env before seeding.');
 }
 
+/**
+ * This seed writes demo data — a fictional tenant, sample services, a budget.
+ * That is useful in development and actively harmful in production, where
+ * invented rows survive into reports and nobody remembers they were seeded.
+ *
+ * Use `npm run db:bootstrap` for a real deployment: it creates one tenant and
+ * one admin from environment variables, and nothing else.
+ */
+if (process.env.NODE_ENV === 'production') {
+  throw new Error(
+    'Refusing to seed demo data into a production database. Use `npm run db:bootstrap` instead.',
+  );
+}
+
 const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
 
 /**

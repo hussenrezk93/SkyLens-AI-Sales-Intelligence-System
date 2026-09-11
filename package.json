@@ -14,7 +14,7 @@
     "build": "npm run build:server && npm run build:client",
     "build:server": "prisma generate && tsc -p tsconfig.build.json",
     "build:client": "vite build",
-    "start": "node --env-file-if-exists=.env server/dist/index.js",
+    "start": "cross-env NODE_ENV=production node --env-file-if-exists=.env server/dist/index.js",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.tools.json",
     "test": "cross-env NODE_ENV=test node --env-file-if-exists=.env --env-file-if-exists=.env.test --import tsx --test \"server/src/**/*.test.ts\"",
     "test:watch": "cross-env NODE_ENV=test node --env-file-if-exists=.env --env-file-if-exists=.env.test --import tsx --test --watch \"server/src/**/*.test.ts\"",
@@ -22,11 +22,13 @@
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
     "db:push": "prisma db push",
-    "db:seed": "prisma db seed",
+    "db:seed": "cross-env NODE_ENV=development prisma db seed",
     "db:studio": "prisma studio",
     "db:reset": "prisma migrate reset",
     "test:coverage": "cross-env NODE_ENV=test node --env-file-if-exists=.env --env-file-if-exists=.env.test --import tsx --test --experimental-test-coverage \"server/src/**/*.test.ts\"",
-    "test:unit": "cross-env NODE_ENV=test node --env-file-if-exists=.env.test --import tsx --test \"server/src/core/*.test.ts\" \"server/src/ai/*.test.ts\" \"server/src/modules/generation/pipeline/*.test.ts\""
+    "test:unit": "cross-env NODE_ENV=test node --env-file-if-exists=.env.test --import tsx --test \"server/src/core/*.test.ts\" \"server/src/ai/*.test.ts\" \"server/src/modules/generation/pipeline/*.test.ts\"",
+    "db:bootstrap": "node --env-file-if-exists=.env --import tsx prisma/bootstrap.ts",
+    "deploy": "npm run db:deploy && npm run build:server"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.124.0",
@@ -67,5 +69,5 @@
     "prisma@7.10.0": true,
     "@prisma/engines@7.10.0": true
   },
-  "description": "SkyLens AI Sales Intelligence — multi-tenant B2B lead generation, verification, scoring and adaptive learning platform."
+  "description": "SkyLens AI Sales Intelligence \u2014 multi-tenant B2B lead generation, verification, scoring and adaptive learning platform."
 }

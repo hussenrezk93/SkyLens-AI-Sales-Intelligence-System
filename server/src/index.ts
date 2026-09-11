@@ -3,11 +3,17 @@ import { env } from './config/env.js';
 import { logger } from './core/logger.js';
 import { disconnectDatabase } from './db/prisma.js';
 import { recoverOrphanedJobs } from './modules/generation/job-runner.js';
+import { assertProductionReadiness } from './config/production-readiness.js';
 
 /**
  * Process entry point: boots the HTTP server and shuts it down cleanly so that
  * in-flight requests finish before the process exits.
  */
+
+// Refuses to start a production process on development settings. Runs before
+// the port is bound, so a misconfigured deploy fails immediately and loudly
+// rather than serving fabricated answers successfully.
+assertProductionReadiness();
 
 const app = createApp();
 const server = app.listen(env.PORT, env.HOST, () => {

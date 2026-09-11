@@ -292,22 +292,29 @@ export async function runJob(options: StartJobOptions): Promise<void> {
 
         completed += 1;
         if (outcome.qualified) qualified += 1;
+        const isFirst = completed === 1;
         firstReadyAt ??= new Date();
 
         // Written per lead, not per batch: FR-GN-04 requires finished leads to
         // be visible while the rest are still running.
+        //
+        // Incremented rather than assigned. Workers run concurrently, so an
+        // absolute write races: the worker that counted 2 can be overtaken by
+        // the one that counted 1, leaving the job permanently believing it
+        // finished less than it did — and Retry Remaining then reruns work that
+        // is already done. The database does the addition instead.
         await prisma.generationJob.update({
           where: { id: jobId },
           data: {
-            completedLeads: completed,
-            qualifiedLeads: qualified,
-            ...(firstReadyAt && completed === 1 ? { firstLeadReadyAt: firstReadyAt } : {}),
+            completedLeads: { increment: 1 },
+            ...(outcome.qualified ? { qualifiedLeads: { increment: 1 } } : {}),
+            ...(isFirst && firstReadyAt ? { firstLeadReadyAt: firstReadyAt } : {}),
           },
         });
       } catch (error) {
         failed += 1;
         jobLog.error({ err: error, company: candidate.companyName }, 'Failed to process a candidate');
-        await prisma.generationJob.update({ where: { id: jobId }, data: { failedLeads: failed } });
+        await prisma.generationJob.update({ where: { id: jobId }, data: { failedLeads: { increment: 1 } } });
       }
     });
 
