@@ -16,14 +16,21 @@ import type { AiModelTier, AiProvider, AiRequest, AiResult } from '../types.js';
 const log = childLogger('ai-gemini');
 
 /**
- * Defaults when AI_MODEL_* are unset.
+ * Defaults when AI_MODEL_* are unset. Verified against a live key on 2026-09-11.
  *
- * Flash for the bulk work and Pro for judgement, matching how the other
- * providers are split. Pin them with AI_MODEL_FAST / AI_MODEL_REASONING.
+ * Both tiers point at the same flash model, which is not an oversight. The 2.5
+ * pair these defaults used first returns 404 — Google has retired it for
+ * accounts created since — and every Pro model answers 429 without billing
+ * enabled, so a Pro default would break generation on a working key the first
+ * time the button was pressed. Flash reasons before it answers (a trivial
+ * request spent 250 thinking tokens), so the reasoning tier is not giving up
+ * judgement, only paying less for it.
+ *
+ * On an account with billing, set AI_MODEL_REASONING=gemini-3.1-pro-preview.
  */
 const DEFAULT_MODELS: Record<AiModelTier, string> = {
-  reasoning: 'gemini-2.5-pro',
-  fast: 'gemini-2.5-flash',
+  reasoning: 'gemini-3.6-flash',
+  fast: 'gemini-3.6-flash',
 };
 
 export class GeminiAiProvider implements AiProvider {
@@ -35,7 +42,14 @@ export class GeminiAiProvider implements AiProvider {
       throw new Error('GEMINI_API_KEY is required when AI_PROVIDER=gemini');
     }
 
-    this.#client = new GoogleGenAI({ apiKey: env.GEMINI_API_KEY });
+    this.#client = new GoogleGenAI({
+      apiKey: env.GEMINI_API_KEY,
+      // Without this the request inherits undici's 300s header timeout, which a
+      // live call hit: a generation worker sat on a hung request for five
+      // minutes while the job showed no progress and no error. The other two
+      // providers set the same knob on their clients.
+      httpOptions: { timeout: env.AI_REQUEST_TIMEOUT_MS },
+    });
   }
 
   modelFor(tier: AiModelTier): string {

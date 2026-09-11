@@ -13,6 +13,22 @@ const booleanish = z
   .enum(['true', 'false', '1', '0'])
   .transform(value => value === 'true' || value === '1');
 
+/**
+ * An optional string where an empty variable means "not set".
+ *
+ * `.env.example` ships every optional key present and blank — `AI_MODEL_FAST=`
+ * — and a plain `z.string().optional()` turns that into `''`, not `undefined`.
+ * Empty then survives `configured ?? DEFAULT`, because `??` only falls through
+ * on null and undefined, and the empty string reaches the provider as the model
+ * name. That failed against the live API with "model is required and must be a
+ * string" — a blank line in a config file silently beating the default.
+ */
+export const optionalText = z
+  .string()
+  .transform(value => value.trim())
+  .transform(value => (value.length === 0 ? undefined : value))
+  .optional();
+
 /** Splits a comma-separated variable into a trimmed, non-empty list. */
 const csv = z
   .string()
@@ -39,7 +55,7 @@ const schema = z.object({
   LOG_PRETTY: booleanish.default(true),
 
   // --- Database (used from Part 2 onwards) ---------------------------------
-  DATABASE_URL: z.string().optional(),
+  DATABASE_URL: optionalText,
 
   // --- Auth (used from Part 3 onwards) -------------------------------------
   JWT_SECRET: z.string().min(32).optional(),
@@ -52,22 +68,22 @@ const schema = z.object({
    * Leave unset to take the provider's documented default (see
    * `ai/provider.ts`). Set explicitly to pin a model.
    */
-  AI_MODEL_FAST: z.string().optional(),
-  AI_MODEL_REASONING: z.string().optional(),
+  AI_MODEL_FAST: optionalText,
+  AI_MODEL_REASONING: optionalText,
   AI_MAX_OUTPUT_TOKENS: z.coerce.number().int().positive().default(8_000),
   AI_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
   /** USD per search/tool call, recorded separately from tokens (BRD 7.15). */
   AI_SEARCH_CALL_COST: z.coerce.number().nonnegative().default(0),
   /** JSON map of model id to { input, output } USD per million tokens. */
-  AI_PRICING_JSON: z.string().optional(),
-  OPENAI_API_KEY: z.string().optional(),
-  ANTHROPIC_API_KEY: z.string().optional(),
+  AI_PRICING_JSON: optionalText,
+  OPENAI_API_KEY: optionalText,
+  ANTHROPIC_API_KEY: optionalText,
   /** Google AI Studio key. Starts with `AIza`. */
-  GEMINI_API_KEY: z.string().optional(),
+  GEMINI_API_KEY: optionalText,
 
   // --- Estimation (BRD 7.3: the default average cost must be adjustable) ---
   /** JSON map of quality mode to { costPerLead, secondsPerLead }. */
-  ESTIMATION_DEFAULTS_JSON: z.string().optional(),
+  ESTIMATION_DEFAULTS_JSON: optionalText,
 
   // --- Discovery -----------------------------------------------------------
   /**
@@ -79,7 +95,7 @@ const schema = z.object({
 
   // --- Learning (BRD 7.13; BRD 16 leaves the numbers to design) ------------
   /** JSON map of pattern stage to { minSignals, minConfidence }. */
-  LEARNING_THRESHOLDS_JSON: z.string().optional(),
+  LEARNING_THRESHOLDS_JSON: optionalText,
 });
 
 export type AppEnv = z.infer<typeof schema>;

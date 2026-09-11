@@ -64,22 +64,24 @@ describe('production readiness', () => {
     }
   });
 
-  test('a Gemini key that is not an AI Studio key is refused', () => {
-    // An OAuth access token authenticates a test run and expires within the
-    // hour, so this fails in the night rather than at the deploy.
+  test('a Gemini key in an unfamiliar format is warned about, not refused', () => {
+    // Deliberately not a refusal. Credentials outside the long-lived `AIza`
+    // format do authenticate against this API — one was tested against it — so
+    // refusing would block a deploy whose key works. The warning carries the
+    // real risk, which is a short-lived token expiring unattended.
     const mutable = env as Record<string, unknown>;
     const original = { AI_PROVIDER: mutable.AI_PROVIDER, GEMINI_API_KEY: mutable.GEMINI_API_KEY };
 
     try {
-      Object.assign(mutable, { AI_PROVIDER: 'gemini', GEMINI_API_KEY: 'AQ.Ab8R-looks-like-an-oauth-token' });
-      const problem = productionReadinessProblems().find(item => item.setting === 'GEMINI_API_KEY');
+      for (const key of ['AQ.Ab8R-a-different-google-credential', 'AIzaSyExampleKeyForTestingOnly0000000000']) {
+        Object.assign(mutable, { AI_PROVIDER: 'gemini', GEMINI_API_KEY: key });
 
-      assert.ok(problem, 'a non-AIza credential must not pass');
-      assert.match(problem.problem, /AIza/);
-
-      // And the real shape passes.
-      Object.assign(mutable, { GEMINI_API_KEY: 'AIzaSyExampleKeyForTestingOnly0000000000' });
-      assert.equal(productionReadinessProblems().some(item => item.setting === 'GEMINI_API_KEY'), false);
+        assert.equal(
+          productionReadinessProblems().some(item => item.setting === 'GEMINI_API_KEY'),
+          false,
+          'a key that is present must not block the start on its format alone',
+        );
+      }
     } finally {
       Object.assign(mutable, original);
     }

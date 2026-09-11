@@ -44,8 +44,10 @@ describe('gemini provider', () => {
     await withEnv({ GEMINI_API_KEY: 'AIza-test-key', AI_MODEL_FAST: undefined, AI_MODEL_REASONING: undefined }, () => {
       const provider = new GeminiAiProvider();
 
-      assert.equal(provider.modelFor('reasoning'), 'gemini-2.5-pro');
-      assert.equal(provider.modelFor('fast'), 'gemini-2.5-flash');
+      // Both tiers are flash by design: see DEFAULT_MODELS. The retired 2.5
+      // pair must never come back as a default — it 404s on current accounts.
+      assert.equal(provider.modelFor('reasoning'), 'gemini-3.6-flash');
+      assert.equal(provider.modelFor('fast'), 'gemini-3.6-flash');
       assert.ok(hasKnownPricing(provider.modelFor('reasoning')));
       assert.ok(hasKnownPricing(provider.modelFor('fast')));
     });
@@ -53,11 +55,11 @@ describe('gemini provider', () => {
 
   test('AI_MODEL_* overrides the defaults, per BRD section 12', async () => {
     await withEnv(
-      { GEMINI_API_KEY: 'AIza-test-key', AI_MODEL_FAST: 'gemini-2.5-flash-lite', AI_MODEL_REASONING: 'gemini-3.1-pro-preview' },
+      { GEMINI_API_KEY: 'AIza-test-key', AI_MODEL_FAST: 'gemini-3.5-flash-lite', AI_MODEL_REASONING: 'gemini-3.1-pro-preview' },
       () => {
         const provider = new GeminiAiProvider();
 
-        assert.equal(provider.modelFor('fast'), 'gemini-2.5-flash-lite');
+        assert.equal(provider.modelFor('fast'), 'gemini-3.5-flash-lite');
         assert.equal(provider.modelFor('reasoning'), 'gemini-3.1-pro-preview');
       },
     );

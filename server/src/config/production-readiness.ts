@@ -48,15 +48,16 @@ function collect(): ReadinessProblem[] {
     problems.push({ setting: 'GEMINI_API_KEY', problem: 'AI_PROVIDER is gemini but no key is set.', fix: 'Create a key at https://aistudio.google.com/apikey and set GEMINI_API_KEY.' });
   }
 
-  // A Google AI Studio key starts with `AIza`. An OAuth access token does not,
-  // and expires in an hour — which would work in testing and fail in the night.
+  // A warning, not a refusal. A long-lived AI Studio key starts with `AIza`,
+  // but other Google credential formats do authenticate against this API — one
+  // was tested against it directly — so refusing the start would block a
+  // deployment whose key works. The risk worth naming is the opposite kind of
+  // failure: a short-lived token passes every test and expires unattended.
   if (env.AI_PROVIDER === 'gemini' && env.GEMINI_API_KEY && !env.GEMINI_API_KEY.startsWith('AIza')) {
-    problems.push({
-      setting: 'GEMINI_API_KEY',
-      problem:
-        'This does not look like a Google AI Studio API key, which starts with "AIza". An OAuth access token would work now and expire within the hour.',
-      fix: 'Create an API key at https://aistudio.google.com/apikey',
-    });
+    logger.warn(
+      'GEMINI_API_KEY is not in the long-lived AI Studio format (which starts with "AIza"). If it is a short-lived ' +
+        'token it will authenticate now and expire without warning. Create a durable key at https://aistudio.google.com/apikey',
+    );
   }
 
   if (env.ALLOW_SIMULATED_DISCOVERY) {
