@@ -39,7 +39,7 @@ export default function Learning() {
       <div>
         <h1 className="text-lg font-semibold text-slate-900">{t('Learning')}</h1>
         <p className="text-sm text-slate-500">
-          BRD 7.13 — one piece of feedback is a signal, never a rule. Only an admin turns a pattern into one.
+          {t('BRD 7.13 — one piece of feedback is a signal, never a rule. Only an admin turns a pattern into one.')}
         </p>
       </div>
 

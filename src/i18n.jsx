@@ -277,6 +277,13 @@ const AR = {
   Send: 'إرسال',
   'Feedback complete': 'اكتملت التغذية الراجعة',
 
+  'BRD 7.15 — a job that would pass a known cap is refused before any spend reaches the provider.':
+    'BRD 7.15 — أي مهمة تتجاوز حدًا معروفًا تُرفض قبل أن يصل أي إنفاق إلى المزود.',
+  'BRD 7.9 — sorted by score, highest first. Missing information reads as “Not Found”, never as a blank.':
+    'BRD 7.9 — مرتبة بالتقييم من الأعلى. المعلومة الناقصة تظهر “غير موجودة” ولا تُترك فارغة أبدًا.',
+  'BRD 7.13 — one piece of feedback is a signal, never a rule. Only an admin turns a pattern into one.':
+    'BRD 7.13 — التغذية الراجعة الواحدة إشارة وليست قاعدة. المدير وحده من يحوّل النمط إلى قاعدة.',
+
   // --- Draft ---------------------------------------------------------------
   'Unsaved changes restored from this browser.': 'تم استرجاع تعديلات غير محفوظة من هذا المتصفح.',
   'Discard draft': 'تجاهل المسودة',

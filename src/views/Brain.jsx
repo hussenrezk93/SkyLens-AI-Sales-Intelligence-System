@@ -22,6 +22,39 @@ import { Badge, Button, Card, Empty, ErrorNote, Field, Input, Loading, Select, T
 
 const OPERATORS = ['in', 'not-in', 'equals', 'contains', 'gte', 'lte'];
 
+const toLines = list => (Array.isArray(list) ? list.join('\n') : '');
+const fromLines = text =>
+  String(text ?? '')
+    .split('\n')
+    .map(line => line.trim())
+    .filter(Boolean);
+
+/** Rule values are strings, numbers or booleans, so keep what was typed. */
+const parseValue = raw => {
+  if (raw === 'true') return true;
+  if (raw === 'false') return false;
+  const asNumber = Number(raw);
+  return raw !== '' && Number.isFinite(asNumber) ? asNumber : raw;
+};
+
+const emptyRule = () => ({ dimension: '', operator: 'in', values: '', weight: 1, reason: '' });
+
+const ruleToForm = rule => ({
+  dimension: rule.dimension ?? '',
+  operator: rule.operator ?? 'in',
+  values: toLines(rule.values),
+  weight: rule.weight ?? 1,
+  reason: rule.reason ?? '',
+});
+
+const ruleToApi = rule => ({
+  dimension: rule.dimension.trim(),
+  operator: rule.operator,
+  values: fromLines(rule.values).map(parseValue),
+  weight: Number(rule.weight),
+  ...(rule.reason.trim() ? { reason: rule.reason.trim() } : {}),
+});
+
 function blankForm() {
   return {
     profile: { name: '', industry: '', description: '', websites: '', businessModel: 'B2B', targetSummary: '' },

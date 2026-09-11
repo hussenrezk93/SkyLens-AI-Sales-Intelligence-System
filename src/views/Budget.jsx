@@ -32,7 +32,7 @@ export default function Budget() {
       <div>
         <h1 className="text-lg font-semibold text-slate-900">{t('Budget')}</h1>
         <p className="text-sm text-slate-500">
-          BRD 7.15 — a job that would pass a known cap is refused before any spend reaches the provider.
+          {t('BRD 7.15 — a job that would pass a known cap is refused before any spend reaches the provider.')}
         </p>
       </div>
 

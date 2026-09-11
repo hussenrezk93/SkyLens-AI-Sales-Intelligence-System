@@ -37,7 +37,7 @@ export default function Leads({ campaignId, onClearCampaign }) {
         <div>
           <h1 className="text-lg font-semibold text-slate-900">{t('Leads')}</h1>
           <p className="text-sm text-slate-500">
-            BRD 7.9 — sorted by score, highest first. Missing information reads as “Not Found”, never as a blank.
+            {t('BRD 7.9 — sorted by score, highest first. Missing information reads as “Not Found”, never as a blank.')}
           </p>
         </div>
         {campaignId && <Button variant="secondary" onClick={onClearCampaign}>{t('Show all campaigns')}</Button>}
