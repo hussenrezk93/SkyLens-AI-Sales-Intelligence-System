@@ -103,8 +103,19 @@ describe('gemini pricing', () => {
   });
 
   test('both Gemini defaults are priced, so spend is never recorded as zero', () => {
-    // The pair the provider falls back to when AI_MODEL_* are unset.
-    assert.ok(hasKnownPricing('gemini-2.5-pro'));
-    assert.ok(hasKnownPricing('gemini-2.5-flash'));
+    // The model the provider falls back to when AI_MODEL_* are unset. If a
+    // default ever lands on an unpriced name, every call records $0 and the
+    // budget cap stops being a cap.
+    assert.ok(hasKnownPricing('gemini-3.5-flash-lite'));
+  });
+
+  test('the -latest aliases are deliberately unpriced', () => {
+    // They point at a different model over time, so any rate here would be a
+    // guess with a shelf life. Unpriced means the warning fires and the
+    // operator sets AI_PRICING_JSON — rather than spend silently reading zero,
+    // which is what a live run showed these aliases doing.
+    for (const alias of ['gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-pro-latest']) {
+      assert.equal(hasKnownPricing(alias), false, alias);
+    }
   });
 });

@@ -834,11 +834,16 @@ BRD section 12 requires the provider and model to stay configurable, so nothing 
 | `mock` (default) | Deterministic simulated answers derived from the request's own input. No key, no network, no cost. Every result is flagged `simulated: true`. |
 | `anthropic` | Official Anthropic SDK. Defaults to `claude-opus-5` (reasoning) and `claude-haiku-4-5` (fast). |
 | `openai` | Official OpenAI SDK. Defaults to `gpt-4.1` and `gpt-4.1-mini`. |
-| `gemini` | Google AI Studio through `@google/genai`. Both tiers default to `gemini-3.6-flash` — the 2.5 models return 404 on accounts created since Google retired them, and every Pro model answers 429 until billing is enabled, so a Pro default would fail on a working key. With billing, set `AI_MODEL_REASONING=gemini-3.1-pro-preview`. Needs `GEMINI_API_KEY` — create one at [aistudio.google.com/apikey](https://aistudio.google.com/apikey) and put it in `.env`, which is gitignored. Studio keys start with `AIza`; a key that does not is refused at startup, because an OAuth access token would work while you test it and expire an hour later. |
+| `gemini` | Google AI Studio through `@google/genai`. Both tiers default to `gemini-3.5-flash-lite`, picked by running every text model on a live key: the 2.5 family returns 404 (retired for new accounts), every Pro model returns 429 until billing is enabled, and the full flash models (3.8 / 3.7 / 3.6 / 3.5) returned 503 "high demand" across a whole sweep. Lite answered every time in under a second. With billing, raise reasoning to `gemini-3.1-pro-preview`. Needs `GEMINI_API_KEY` — create one at [aistudio.google.com/apikey](https://aistudio.google.com/apikey) and put it in `.env`, which is gitignored. Studio keys start with `AIza`; a key that does not is refused at startup, because an OAuth access token would work while you test it and expire an hour later. |
 
 Override the models with `AI_MODEL_REASONING` and `AI_MODEL_FAST`. Leave them blank to
 take the provider's default — a blank variable is parsed as unset, not as an empty model
 name.
+
+Avoid the `-latest` aliases (`gemini-flash-latest` and friends). They point at a
+different model over time, so they ship unpriced — a live run recorded their spend as
+**$0.00**, which means the budget cap cannot see them. Name a version, or set
+`AI_PRICING_JSON`.
 
 On Gemini, budget for thinking tokens. A live smoke test that asked one short question
 and got a three-field answer back billed 27 input tokens and **1,530 output tokens**,

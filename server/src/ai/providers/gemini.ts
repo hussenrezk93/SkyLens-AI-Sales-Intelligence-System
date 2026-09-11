@@ -16,21 +16,29 @@ import type { AiModelTier, AiProvider, AiRequest, AiResult } from '../types.js';
 const log = childLogger('ai-gemini');
 
 /**
- * Defaults when AI_MODEL_* are unset. Verified against a live key on 2026-09-11.
+ * Defaults when AI_MODEL_* are unset. Chosen by running every text model on a
+ * live key on 2026-09-11 and keeping what answered, which ruled out most of the
+ * catalogue:
  *
- * Both tiers point at the same flash model, which is not an oversight. The 2.5
- * pair these defaults used first returns 404 — Google has retired it for
- * accounts created since — and every Pro model answers 429 without billing
- * enabled, so a Pro default would break generation on a working key the first
- * time the button was pressed. Flash reasons before it answers (a trivial
- * request spent 250 thinking tokens), so the reasoning tier is not giving up
- * judgement, only paying less for it.
+ * - The 2.5 family answers 404. Google has retired it for accounts created
+ *   since, so the obvious default is a dead one.
+ * - Every Pro model answers 429 until billing is enabled.
+ * - Every full flash model — 3.8, 3.7, 3.6, 3.5 — answered 503 "experiencing
+ *   high demand" across a whole sweep. They do work between spikes, but a
+ *   default that fails during load is a default that fails during a generation
+ *   job, which is the only time this code runs hard.
  *
- * On an account with billing, set AI_MODEL_REASONING=gemini-3.1-pro-preview.
+ * The lite tier answered every time, in under a second, and is priced in
+ * pricing.ts so spend is real. Both tiers use it: an unreliable reasoning model
+ * is worse than a cheaper one, since the job fails either way.
+ *
+ * Upgrade paths, in order of preference, once the account can sustain them:
+ *   AI_MODEL_REASONING=gemini-3.1-pro-preview   (needs billing)
+ *   AI_MODEL_REASONING=gemini-3.6-flash         (needs the 503s to settle)
  */
 const DEFAULT_MODELS: Record<AiModelTier, string> = {
-  reasoning: 'gemini-3.6-flash',
-  fast: 'gemini-3.6-flash',
+  reasoning: 'gemini-3.5-flash-lite',
+  fast: 'gemini-3.5-flash-lite',
 };
 
 export class GeminiAiProvider implements AiProvider {
