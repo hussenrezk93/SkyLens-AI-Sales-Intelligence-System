@@ -58,7 +58,13 @@ export interface ScoreInput {
   /** Strength and number of public need signals, 0..1. */
   evidenceOfNeed: { value: number; signals: string[] };
   /** Match against the campaign's own targeting, 0..1. */
-  campaignLocationFit: { value: number; industryMatch: boolean; locationMatch: boolean; sizeMatch: boolean | null };
+  campaignLocationFit: {
+    value: number;
+    /** true matched, false did not, null not targeted or not known (BR-05). */
+    industryMatch: boolean | null;
+    locationMatch: boolean | null;
+    sizeMatch: boolean | null;
+  };
   /** Evidence count, source diversity and credibility, 0..1. */
   verificationQuality: { value: number; evidenceCount: number; sourceCount: number; verifiedIdentity: boolean };
   /** Availability and quality of contact channels, 0..1. */
@@ -100,12 +106,15 @@ function describe(factor: ScoreFactor, input: ScoreInput): string {
     }
     case 'campaignLocationFit': {
       const { industryMatch, locationMatch, sizeMatch } = input.campaignLocationFit;
-      const parts = [
-        industryMatch ? 'industry matches' : 'industry does not match',
-        locationMatch ? 'location matches' : 'location does not match',
-      ];
-      if (sizeMatch !== null) parts.push(sizeMatch ? 'size matches' : 'size does not match');
-      return parts.join(', ');
+
+      // AC-07: the explanation names only what was actually tested. Saying
+      // "industry does not match" about a company whose industry nobody
+      // reported would put a claim in front of a seller that is not true.
+      const parts = Object.entries({ industry: industryMatch, location: locationMatch, size: sizeMatch })
+        .filter(([, verdict]) => verdict !== null)
+        .map(([name, verdict]) => `${name} ${verdict ? 'matches' : 'does not match'}`);
+
+      return parts.length === 0 ? 'Nothing in the targeting could be checked against this record' : parts.join(', ');
     }
     case 'verificationQuality': {
       const { evidenceCount, sourceCount, verifiedIdentity } = input.verificationQuality;

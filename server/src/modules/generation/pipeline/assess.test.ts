@@ -324,8 +324,50 @@ describe('candidate assessment', () => {
       context({ target: { industries: [], locations: [], companySizes: [] } }),
     );
 
-    assert.equal(result.scoreInput.campaignLocationFit.industryMatch, true);
-    assert.equal(result.scoreInput.campaignLocationFit.locationMatch, true);
+    // A campaign that asked for nothing is satisfied by anyone.
+    assert.equal(result.scoreInput.campaignLocationFit.value, 1);
+
+    // But no dimension was actually tested, and the verdicts say so rather
+    // than claiming a match nobody checked (AC-07).
+    assert.equal(result.scoreInput.campaignLocationFit.industryMatch, null);
+    assert.equal(result.scoreInput.campaignLocationFit.locationMatch, null);
+  });
+
+  test('a field the source left blank is unknown, not a mismatch (BR-05)', () => {
+    // The company is in a targeted location; its industry was never reported.
+    // The old scoring compared '' against the targets, got false, and docked
+    // the full 0.45 — the largest deduction in the factor — for a fact nobody
+    // had established.
+    const silent = assess(
+      candidate({ industry: undefined, location: 'Cairo, Egypt' }),
+      context({ target: { industries: ['Retail'], locations: ['Egypt'], companySizes: [] } }),
+    );
+
+    assert.equal(silent.scoreInput.campaignLocationFit.industryMatch, null);
+    assert.equal(silent.scoreInput.campaignLocationFit.locationMatch, true);
+    assert.equal(silent.scoreInput.campaignLocationFit.value, 1, 'silence must not cost anything');
+
+    // A real mismatch still costs, because it is real information.
+    const wrong = assess(
+      candidate({ industry: 'Mining', location: 'Cairo, Egypt' }),
+      context({ target: { industries: ['Retail'], locations: ['Egypt'], companySizes: [] } }),
+    );
+
+    assert.equal(wrong.scoreInput.campaignLocationFit.industryMatch, false);
+    assert.ok(wrong.scoreInput.campaignLocationFit.value < 1);
+  });
+
+  test('naming a company size cannot cost a campaign points on its own', () => {
+    const base = { locations: ['Egypt'], industries: ['Retail'] };
+    const target = candidate({ industry: 'Retail', location: 'Cairo, Egypt', size: '11-50' });
+
+    const withoutSizes = assess(target, context({ target: { ...base, companySizes: [] } }));
+    const withMatchingSize = assess(target, context({ target: { ...base, companySizes: ['11-50'] } }));
+
+    // Previously identical by accident: an unspecified size was handed its 0.1
+    // for free, so specifying one could only ever lose points.
+    assert.equal(withMatchingSize.scoreInput.campaignLocationFit.value, withoutSizes.scoreInput.campaignLocationFit.value);
+    assert.equal(withMatchingSize.scoreInput.campaignLocationFit.sizeMatch, true);
   });
 
   // --- Robustness ----------------------------------------------------------

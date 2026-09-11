@@ -139,20 +139,73 @@ function assessNeed(candidate: DiscoveredCandidate) {
   return { value: Math.min(1, strength / 2), signals };
 }
 
-/** BRD 7.6 Campaign / Location Fit — match against the campaign's targeting. */
+/**
+ * BRD 7.6 Campaign / Location Fit — match against the campaign's targeting.
+ *
+ * Scored as the weighted share of matched dimensions among those that can
+ * actually be tested, which two rules decide:
+ *
+ *   A dimension the campaign did not target says nothing about this candidate.
+ *   A dimension the source left blank is unknown, not a mismatch — the same
+ *   rule `ruleMatches` already applies to the Company Brain, and for the same
+ *   reason: scoring silence as a negative fact punishes a lead for what the
+ *   connector failed to return, which is BR-05 read backwards.
+ *
+ * The version this replaces got both wrong. It compared an empty field against
+ * the targets, `includesAny('', [...])` returned false, and a candidate whose
+ * industry the source never reported lost the full 0.45 — the largest single
+ * deduction in the factor — for a fact nobody had established. It also handed
+ * out size's 0.1 for free whenever no size was targeted, so specifying sizes
+ * could only ever cost a campaign points.
+ *
+ * A genuine mismatch still costs, and should: if the campaign asked for 11-50
+ * and the company has 400 staff, it fits the targeting less well. What no
+ * longer costs anything is silence.
+ */
 function assessCampaignFit(candidate: DiscoveredCandidate, context: AssessmentContext) {
   const { industries, locations, companySizes } = context.target;
 
-  const industryMatch = industries.length === 0 || includesAny(lower(candidate.industry), industries);
-  const locationMatch = locations.length === 0 || includesAny(lower(candidate.location), locations);
-  const sizeMatch = companySizes.length === 0 ? null : includesAny(lower(candidate.size), companySizes);
-
   // Industry and location are what the campaign was defined by; size was
   // optional in FR-CA-02, so it carries less.
-  let value = (industryMatch ? 0.45 : 0) + (locationMatch ? 0.45 : 0);
-  value += sizeMatch === null ? 0.1 : sizeMatch ? 0.1 : 0;
+  const dimensions = [
+    { key: 'industry', weight: 0.45, targets: industries, field: lower(candidate.industry) },
+    { key: 'location', weight: 0.45, targets: locations, field: lower(candidate.location) },
+    { key: 'size', weight: 0.1, targets: companySizes, field: lower(candidate.size) },
+  ] as const;
 
-  return { value, industryMatch, locationMatch, sizeMatch };
+  const verdicts: { industry: boolean | null; location: boolean | null; size: boolean | null } = {
+    industry: null,
+    location: null,
+    size: null,
+  };
+  let testable = 0;
+  let matched = 0;
+
+  for (const dimension of dimensions) {
+    if (dimension.targets.length === 0) continue;
+    if (dimension.field.length === 0) continue;
+
+    const hit = includesAny(dimension.field, dimension.targets);
+    verdicts[dimension.key] = hit;
+    testable += dimension.weight;
+    if (hit) matched += dimension.weight;
+  }
+
+  // Two different kinds of "nothing to compare", which must not score alike.
+  //
+  // A campaign that targeted nothing is satisfied by anyone, so every candidate
+  // matches it completely. A campaign that targeted something the source never
+  // reported is unproven — not satisfied, not failed — so it sits at the
+  // midpoint, the same answer assessCustomerFit gives when no rule applies.
+  const targetedAnything = dimensions.some(dimension => dimension.targets.length > 0);
+  const value = !targetedAnything ? 1 : testable === 0 ? 0.5 : matched / testable;
+
+  return {
+    value,
+    industryMatch: verdicts.industry,
+    locationMatch: verdicts.location,
+    sizeMatch: verdicts.size,
+  };
 }
 
 /**
