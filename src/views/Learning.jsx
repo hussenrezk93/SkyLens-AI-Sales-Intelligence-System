@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { api, can } from '../api.js';
 import { Badge, Button, Card, Empty, ErrorNote, Loading, Stat, Table, percent, when } from '../ui.jsx';
+import { translate as t } from '../i18n.jsx';
 
 /**
  * The learning engine (BRD 7.13).
@@ -36,7 +37,7 @@ export default function Learning() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-lg font-semibold text-slate-900">Learning</h1>
+        <h1 className="text-lg font-semibold text-slate-900">{t('Learning')}</h1>
         <p className="text-sm text-slate-500">
           BRD 7.13 — one piece of feedback is a signal, never a rule. Only an admin turns a pattern into one.
         </p>
@@ -45,15 +46,15 @@ export default function Learning() {
       <ErrorNote error={error} onDismiss={() => setError(null)} />
 
       <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
-        <Stat label="Signals" value={summary.signals.total} sub={`${summary.signals.last30Days} in 30 days`} />
-        <Stat label="New" value={summary.patterns.newSignal} />
-        <Stat label="Emerging" value={summary.patterns.emerging} />
-        <Stat label="Strong" value={summary.patterns.strong} />
-        <Stat label="Confirmed" value={summary.patterns.confirmed} tone="blue" />
-        <Stat label="Awaiting you" value={summary.decisions.pendingAdminReview} tone={summary.decisions.pendingAdminReview > 0 ? 'blue' : 'slate'} />
+        <Stat label={t('Signals')} value={summary.signals.total} sub={`${summary.signals.last30Days} in 30 days`} />
+        <Stat label={t('New')} value={summary.patterns.newSignal} />
+        <Stat label={t('Emerging')} value={summary.patterns.emerging} />
+        <Stat label={t('Strong')} value={summary.patterns.strong} />
+        <Stat label={t('Confirmed')} value={summary.patterns.confirmed} tone="blue" />
+        <Stat label={t('Awaiting you')} value={summary.decisions.pendingAdminReview} tone={summary.decisions.pendingAdminReview > 0 ? 'blue' : 'slate'} />
       </div>
 
-      <Card title="The ladder" subtitle="Both repetition and confidence are required — volume alone never promotes.">
+      <Card title={t('The ladder')} subtitle={t('Both repetition and confidence are required — volume alone never promotes.')}>
         <Table head={['Stage', 'Signals needed', 'Confidence needed']}>
           {Object.entries(summary.thresholds).map(([stage, threshold]) => (
             <tr key={stage}>
@@ -73,7 +74,7 @@ export default function Learning() {
         {!insights ? (
           <Loading />
         ) : insights.length === 0 ? (
-          <Empty>No patterns yet. They appear once feedback starts producing signals.</Empty>
+          <Empty>{t('No patterns yet. They appear once feedback starts producing signals.')}</Empty>
         ) : (
           <Table head={['Pattern', 'Stage', 'Signals', 'Confidence', 'Status', '']}>
             {insights.map(insight => (
@@ -94,8 +95,8 @@ export default function Learning() {
                     {insight.status.toLowerCase()}
                   </Badge>
                 </td>
-                <td className="px-3 py-2 text-right">
-                  <Button variant="ghost" onClick={() => setOpen(insight.id)}>Open</Button>
+                <td className="px-3 py-2 text-end">
+                  <Button variant="ghost" onClick={() => setOpen(insight.id)}>{t('Open')}</Button>
                 </td>
               </tr>
             ))}
@@ -132,13 +133,13 @@ function InsightDetail({ insightId, onClose, onChanged }) {
     }
   };
 
-  if (!insight) return <Card title="Pattern"><Loading /></Card>;
+  if (!insight) return <Card title={t('Pattern')}><Loading /></Card>;
 
   return (
     <Card
       title={insight.patternKey}
       subtitle={`${insight.signalCount} signals · ${insight.stage.replace(/_/g, ' ').toLowerCase()}`}
-      right={<Button variant="secondary" onClick={onClose}>Close</Button>}
+      right={<Button variant="secondary" onClick={onClose}>{t('Close')}</Button>}
     >
       <div className="space-y-4">
         <ErrorNote error={error} onDismiss={() => setError(null)} />
@@ -147,7 +148,7 @@ function InsightDetail({ insightId, onClose, onChanged }) {
 
         {insight.proposedRule ? (
           <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm">
-            <div className="text-xs font-medium text-slate-500">Proposed rule</div>
+            <div className="text-xs font-medium text-slate-500">{t('Proposed rule')}</div>
             <p className="mt-1 text-slate-800">
               <strong>{insight.proposedRule.action.toLowerCase()}</strong> where {insight.proposedRule.dimension} is
               “{insight.proposedRule.value}”
@@ -158,7 +159,7 @@ function InsightDetail({ insightId, onClose, onChanged }) {
             </p>
           </div>
         ) : (
-          <p className="text-sm text-slate-400">This pattern proposes no change.</p>
+          <p className="text-sm text-slate-400">{t('This pattern proposes no change.')}</p>
         )}
 
         {insight.blockedReason && (
@@ -167,8 +168,8 @@ function InsightDetail({ insightId, onClose, onChanged }) {
 
         {can('learning:decide') && insight.status === 'NEW' && (
           <div className="flex gap-2">
-            <Button disabled={busy || !insight.canAccept} onClick={() => decide('ACCEPT')}>Accept</Button>
-            <Button variant="secondary" disabled={busy} onClick={() => decide('IGNORE')}>Ignore</Button>
+            <Button disabled={busy || !insight.canAccept} onClick={() => decide('ACCEPT')}>{t('Accept')}</Button>
+            <Button variant="secondary" disabled={busy} onClick={() => decide('IGNORE')}>{t('Ignore')}</Button>
           </div>
         )}
 
@@ -188,7 +189,7 @@ function InsightDetail({ insightId, onClose, onChanged }) {
                 <span className="text-slate-400">{when(signal.createdAt)}</span>
                 <span className="text-slate-700">{signal.value?.observation ?? signal.subject}</span>
                 {signal.campaignLead && <span className="text-slate-500">— {signal.campaignLead.lead.companyName}</span>}
-                <span className="ml-auto text-slate-400">{percent(signal.confidence)}</span>
+                <span className="ms-auto text-slate-400">{percent(signal.confidence)}</span>
               </li>
             ))}
           </ul>

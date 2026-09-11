@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
 import { api, getSession, login, logout, onSessionChange } from './api.js';
+import { LANGUAGES, adoptLanguage, setLanguage, useLanguage, useT } from './i18n.jsx';
 import { Badge, Button, ErrorNote, Field, Input } from './ui.jsx';
 import Brain from './views/Brain.jsx';
 import Dashboard from './views/Dashboard.jsx';
@@ -29,12 +30,41 @@ const NAV = [
   { id: 'budget', label: 'Budget', permission: 'budget:view-summary' },
 ];
 
+/** EN / العربية, with the page direction following the choice. */
+function LanguageToggle() {
+  const language = useLanguage();
+
+  return (
+    <div className="flex overflow-hidden rounded-lg border border-slate-200 text-xs">
+      {[LANGUAGES.EN, LANGUAGES.AR].map(option => (
+        <button
+          key={option}
+          type="button"
+          onClick={() => setLanguage(option)}
+          className={`px-2 py-1 font-medium transition ${
+            language === option ? 'bg-blue-600 text-white' : 'bg-white text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          {option === LANGUAGES.AR ? 'العربية' : 'EN'}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function App() {
   const [session, setSession] = useState(getSession());
   const [view, setView] = useState('dashboard');
   const [campaignFilter, setCampaignFilter] = useState(null);
+  const t = useT();
+  const language = useLanguage();
 
   useEffect(() => onSessionChange(setSession), []);
+
+  // The account carries a language (BRD 7.2); honour it until the user picks.
+  useEffect(() => {
+    if (session?.user?.language) adoptLanguage(session.user.language);
+  }, [session?.user?.language]);
 
   if (!session) return <SignIn />;
 
@@ -46,23 +76,26 @@ function App() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50">
+    // Keyed by language so a toggle remounts the tree: the views translate at
+    // render through a module-level function rather than each subscribing.
+    <div key={language} className="min-h-screen bg-slate-50">
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-6 py-3">
           <div className="flex items-center gap-3">
             <div className="flex size-8 items-center justify-center rounded-lg bg-blue-600 text-sm font-bold text-white">S</div>
             <div>
-              <div className="text-sm font-semibold text-slate-900">SkyLens AI Sales Intelligence</div>
+              <div className="text-sm font-semibold text-slate-900">{t('SkyLens AI Sales Intelligence')}</div>
               <div className="text-xs text-slate-500">{session.user.company.name}</div>
             </div>
           </div>
 
           <div className="flex items-center gap-3">
-            <div className="text-right">
+            <LanguageToggle />
+            <div className="text-end">
               <div className="text-sm font-medium text-slate-800">{session.user.name}</div>
               <div className="text-xs text-slate-500">{session.user.role.toLowerCase()}</div>
             </div>
-            <Button variant="secondary" onClick={logout}>Sign out</Button>
+            <Button variant="secondary" onClick={logout}>{t('Sign out')}</Button>
           </div>
         </div>
 
@@ -77,7 +110,7 @@ function App() {
                   : 'border-transparent text-slate-500 hover:text-slate-800'
               }`}
             >
-              {item.label}
+              {t(item.label)}
             </button>
           ))}
         </nav>
@@ -105,6 +138,7 @@ function App() {
  */
 function SimulationNotice() {
   const [simulated, setSimulated] = useState(false);
+  const t = useT();
 
   useEffect(() => {
     api.readiness()
@@ -116,13 +150,15 @@ function SimulationNotice() {
 
   return (
     <div className="border-b border-amber-200 bg-amber-50 px-6 py-2 text-center text-xs text-amber-900">
-      <strong>Simulated mode.</strong> No AI key is configured, and no real source connector is registered — companies
-      named <code>[SIMULATED]</code> are fabricated and can never reach Qualified.
+      <strong>{t('Simulated mode.')}</strong>{' '}
+      {t('No AI key is configured, and no real source connector is registered — companies named')}{' '}
+      <code>[SIMULATED]</code> {t('are fabricated and can never reach Qualified.')}
     </div>
   );
 }
 
 function SignIn() {
+  const t = useT();
   const [email, setEmail] = useState('admin@skylens.local');
   const [password, setPassword] = useState('Admin!2345');
   const [error, setError] = useState(null);
@@ -144,25 +180,26 @@ function SignIn() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-slate-50 px-6">
       <form onSubmit={submit} className="w-full max-w-sm space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div className="flex justify-center"><LanguageToggle /></div>
         <div className="text-center">
           <div className="mx-auto mb-3 flex size-10 items-center justify-center rounded-xl bg-blue-600 text-lg font-bold text-white">S</div>
-          <h1 className="text-base font-semibold text-slate-900">SkyLens AI Sales Intelligence</h1>
-          <p className="mt-1 text-xs text-slate-500">Sign in to continue</p>
+          <h1 className="text-base font-semibold text-slate-900">{t('SkyLens AI Sales Intelligence')}</h1>
+          <p className="mt-1 text-xs text-slate-500">{t('Sign in to continue')}</p>
         </div>
 
         <ErrorNote error={error} onDismiss={() => setError(null)} />
 
-        <Field label="Email">
+        <Field label={t('Email')}>
           <Input type="email" required value={email} onChange={e => setEmail(e.target.value)} autoComplete="username" />
         </Field>
-        <Field label="Password">
+        <Field label={t('Password')}>
           <Input type="password" required value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" />
         </Field>
 
-        <Button type="submit" disabled={busy} className="w-full">{busy ? 'Signing in…' : 'Sign in'}</Button>
+        <Button type="submit" disabled={busy} className="w-full">{busy ? t('Signing in…') : t('Sign in')}</Button>
 
         <div className="border-t border-slate-100 pt-3 text-center text-xs text-slate-400">
-          Seeded accounts
+          {t('Seeded accounts')}
           <div className="mt-1 flex justify-center gap-2">
             <Badge tone="blue">admin@skylens.local</Badge>
             <Badge tone="slate">sales@skylens.local</Badge>

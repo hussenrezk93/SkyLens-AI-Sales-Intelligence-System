@@ -4,6 +4,7 @@ import {
   Badge, Button, Card, Empty, ErrorNote, Field, Input, Loading, ScoreDot, Select,
   SimulatedBadge, StatusBadge, Table, Textarea, percent, when,
 } from '../ui.jsx';
+import { translate as t } from '../i18n.jsx';
 
 /** The sales workspace (BRD 7.9, 7.10, 7.11). */
 export default function Leads({ campaignId, onClearCampaign }) {
@@ -34,63 +35,63 @@ export default function Leads({ campaignId, onClearCampaign }) {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-lg font-semibold text-slate-900">Leads</h1>
+          <h1 className="text-lg font-semibold text-slate-900">{t('Leads')}</h1>
           <p className="text-sm text-slate-500">
             BRD 7.9 — sorted by score, highest first. Missing information reads as “Not Found”, never as a blank.
           </p>
         </div>
-        {campaignId && <Button variant="secondary" onClick={onClearCampaign}>Show all campaigns</Button>}
+        {campaignId && <Button variant="secondary" onClick={onClearCampaign}>{t('Show all campaigns')}</Button>}
       </div>
 
       <ErrorNote error={error} onDismiss={() => setError(null)} />
 
-      <Card title="Filters" subtitle="Every filter BRD 7.9 names, all combinable.">
+      <Card title={t('Filters')} subtitle={t('Every filter BRD 7.9 names, all combinable.')}>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <Field label="AI status">
+          <Field label={t('AI status')}>
             <Select value={filters.qualificationStatus} onChange={e => setFilters({ ...filters, qualificationStatus: e.target.value })}>
-              <option value="">Any</option>
+              <option value="">{t('Any')}</option>
               <option value="QUALIFIED">Qualified</option>
               <option value="REVIEW">Review</option>
               <option value="LOW_PRIORITY">Low priority</option>
             </Select>
           </Field>
-          <Field label="Minimum score">
-            <Input type="number" min="0" max="100" value={filters.minScore} onChange={e => setFilters({ ...filters, minScore: e.target.value })} placeholder="any" />
+          <Field label={t('Minimum score')}>
+            <Input type="number" min="0" max="100" value={filters.minScore} onChange={e => setFilters({ ...filters, minScore: e.target.value })} placeholder={t('any')} />
           </Field>
-          <Field label="Contact">
+          <Field label={t('Contact')}>
             <Select value={filters.hasContact} onChange={e => setFilters({ ...filters, hasContact: e.target.value })}>
-              <option value="">Any</option>
-              <option value="true">Has a contact</option>
-              <option value="false">No contact</option>
+              <option value="">{t('Any')}</option>
+              <option value="true">{t('Has a contact')}</option>
+              <option value="false">{t('No contact')}</option>
             </Select>
           </Field>
-          <Field label="Previously contacted">
+          <Field label={t('Previously contacted')}>
             <Select value={filters.previouslyContacted} onChange={e => setFilters({ ...filters, previouslyContacted: e.target.value })}>
-              <option value="">Any</option>
-              <option value="true">Spoken to before</option>
-              <option value="false">Never contacted</option>
+              <option value="">{t('Any')}</option>
+              <option value="true">{t('Spoken to before')}</option>
+              <option value="false">{t('Never contacted')}</option>
             </Select>
           </Field>
-          <Field label="Company name">
-            <Input value={filters.search} onChange={e => setFilters({ ...filters, search: e.target.value })} placeholder="search" />
+          <Field label={t('Company name')}>
+            <Input value={filters.search} onChange={e => setFilters({ ...filters, search: e.target.value })} placeholder={t('search')} />
           </Field>
-          <Field label="Sort by">
+          <Field label={t('Sort by')}>
             <Select value={filters.sortBy} onChange={e => setFilters({ ...filters, sortBy: e.target.value })}>
-              <option value="score">Score</option>
+              <option value="score">{t('Score')}</option>
               <option value="generatedAt">Generated</option>
-              <option value="companyName">Company</option>
+              <option value="companyName">{t('Company')}</option>
             </Select>
           </Field>
-          <Field label="Order">
+          <Field label={t('Order')}>
             <Select value={filters.sortOrder} onChange={e => setFilters({ ...filters, sortOrder: e.target.value })}>
-              <option value="desc">Descending</option>
-              <option value="asc">Ascending</option>
+              <option value="desc">{t('Descending')}</option>
+              <option value="asc">{t('Ascending')}</option>
             </Select>
           </Field>
-          <Field label="Simulated leads">
+          <Field label={t('Simulated leads')}>
             <Select value={filters.excludeSimulated} onChange={e => setFilters({ ...filters, excludeSimulated: e.target.value })}>
-              <option value="">Show them</option>
-              <option value="true">Hide them</option>
+              <option value="">{t('Show them')}</option>
+              <option value="true">{t('Hide them')}</option>
             </Select>
           </Field>
         </div>
@@ -103,7 +104,7 @@ export default function Leads({ campaignId, onClearCampaign }) {
         {!rows ? (
           <Loading />
         ) : rows.length === 0 ? (
-          <Empty>No leads match these filters.</Empty>
+          <Empty>{t('No leads match these filters.')}</Empty>
         ) : (
           <Table head={['Score', 'Company', 'AI status', 'Verification', 'Industry', 'Contact', 'Decision maker', 'History', '']}>
             {rows.map(lead => (
@@ -126,7 +127,7 @@ export default function Leads({ campaignId, onClearCampaign }) {
                 <td className="px-3 py-2 text-xs text-slate-600">
                   {lead.previousContact ? <Badge tone="amber">{lead.previousContact.label}</Badge> : <span className="text-slate-400">—</span>}
                 </td>
-                <td className="px-3 py-2 text-right"><Button variant="ghost" onClick={() => setOpenLead(lead.id)}>Open</Button></td>
+                <td className="px-3 py-2 text-end"><Button variant="ghost" onClick={() => setOpenLead(lead.id)}>{t('Open')}</Button></td>
               </tr>
             ))}
           </Table>
@@ -170,13 +171,13 @@ function LeadDetail({ leadId, onClose, onChanged }) {
     }
   };
 
-  if (!lead) return <Card title="Lead"><Loading /></Card>;
+  if (!lead) return <Card title={t('Lead')}><Loading /></Card>;
 
   return (
     <Card
       title={lead.company.name}
       subtitle={[lead.company.industry, lead.company.location, lead.company.size].filter(Boolean).join(' · ')}
-      right={<Button variant="secondary" onClick={onClose}>Close</Button>}
+      right={<Button variant="secondary" onClick={onClose}>{t('Close')}</Button>}
     >
       <div className="space-y-6">
         <ErrorNote error={error} onDismiss={() => setError(null)} />
@@ -203,7 +204,7 @@ function LeadDetail({ leadId, onClose, onChanged }) {
 
         {/* AC-07 — why this lead, with the factor breakdown behind it. */}
         <section>
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Why this lead</h3>
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Why this lead')}</h3>
           <p className="text-sm text-slate-700">{lead.explanation.whyThisLead}</p>
 
           {lead.explanation.qualificationBlockedReason && (
@@ -230,7 +231,7 @@ function LeadDetail({ leadId, onClose, onChanged }) {
         <section>
           <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Evidence &amp; sources</h3>
           {lead.evidence.length === 0 ? (
-            <p className="text-sm text-slate-400">No sourced evidence was gathered.</p>
+            <p className="text-sm text-slate-400">{t('No sourced evidence was gathered.')}</p>
           ) : (
             <ul className="space-y-2">
               {lead.evidence.map(item => (
@@ -249,7 +250,7 @@ function LeadDetail({ leadId, onClose, onChanged }) {
         </section>
 
         <section>
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Contacts</h3>
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Contacts')}</h3>
           {lead.contacts.length === 0 ? (
             <p className="text-sm text-slate-400">Not Found — no public contact channel was established (BR-04 does not disqualify the lead).</p>
           ) : (
@@ -270,29 +271,29 @@ function LeadDetail({ leadId, onClose, onChanged }) {
         {/* BRD 7.10 — the copilot, with BRD 12's inference disclaimer. */}
         <section>
           <div className="mb-2 flex items-center justify-between">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Sales copilot</h3>
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Sales copilot')}</h3>
             <Button variant="secondary" disabled={busy} onClick={generateCopilot}>
               {busy ? 'Generating…' : copilot ? 'Regenerate' : 'Generate'}
             </Button>
           </div>
 
           {!copilot ? (
-            <p className="text-sm text-slate-400">Not generated yet. Each generation is a paid AI call, so it is cached for a week.</p>
+            <p className="text-sm text-slate-400">{t('Not generated yet. Each generation is a paid AI call, so it is cached for a week.')}</p>
           ) : (
             <div className="space-y-3 rounded-lg border border-blue-200 bg-blue-50/50 p-4 text-sm">
               <div>
-                <div className="text-xs font-medium text-slate-500">Suggested opening</div>
+                <div className="text-xs font-medium text-slate-500">{t('Suggested opening')}</div>
                 <p className="mt-1 text-slate-800">{copilot.suggestedOpening}</p>
               </div>
               <div>
-                <div className="text-xs font-medium text-slate-500">Discovery questions</div>
+                <div className="text-xs font-medium text-slate-500">{t('Discovery questions')}</div>
                 <ol className="mt-1 list-inside list-decimal space-y-0.5 text-slate-800">
                   {copilot.discoveryQuestions.map((question, index) => <li key={index}>{question}</li>)}
                 </ol>
               </div>
               {copilot.possiblePainPoints?.length > 0 && (
                 <div>
-                  <div className="text-xs font-medium text-slate-500">Possible pain points</div>
+                  <div className="text-xs font-medium text-slate-500">{t('Possible pain points')}</div>
                   <ul className="mt-1 space-y-1">
                     {copilot.possiblePainPoints.map((point, index) => (
                       <li key={index} className="text-slate-800">
@@ -305,7 +306,7 @@ function LeadDetail({ leadId, onClose, onChanged }) {
               )}
               {copilot.likelyObjections?.length > 0 && (
                 <div>
-                  <div className="text-xs font-medium text-slate-500">Likely objections</div>
+                  <div className="text-xs font-medium text-slate-500">{t('Likely objections')}</div>
                   <ul className="mt-1 space-y-1">
                     {copilot.likelyObjections.map((item, index) => (
                       <li key={index} className="text-slate-800">
@@ -327,7 +328,7 @@ function LeadDetail({ leadId, onClose, onChanged }) {
         {can('outcome:record') && <OutcomePanel lead={lead} onDone={async () => { await load(); await onChanged(); }} />}
 
         <section>
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Timeline</h3>
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Timeline')}</h3>
           <ul className="space-y-1 text-xs">
             {lead.timeline.slice(0, 12).map(event => (
               <li key={event.id} className="flex items-baseline gap-2">
@@ -386,25 +387,25 @@ function OutcomePanel({ lead, onDone }) {
 
   return (
     <section className="rounded-lg border border-slate-200 p-4">
-      <h3 className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Record an outcome</h3>
+      <h3 className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Record an outcome')}</h3>
       <ErrorNote error={error} onDismiss={() => setError(null)} />
 
       {!session ? (
         <div className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="What happened?">
+            <Field label={t('What happened?')}>
               <Select value={outcomeType} onChange={e => setOutcomeType(e.target.value)}>
                 {['WON', 'INTERESTED', 'FOLLOW_UP', 'LOST', 'NOT_INTERESTED', 'WRONG_FIT', 'EXISTING_PROVIDER', 'NO_ANSWER', 'COULD_NOT_REACH']
                   .map(value => <option key={value} value={value}>{value.replace(/_/g, ' ').toLowerCase()}</option>)}
               </Select>
             </Field>
             {outcomeType === 'FOLLOW_UP' && (
-              <Field label="Follow up on" hint="Required for a follow-up (AC-10).">
+              <Field label={t('Follow up on')} hint={t('Required for a follow-up (AC-10).')}>
                 <Input type="date" value={followUpAt} onChange={e => setFollowUpAt(e.target.value)} />
               </Field>
             )}
           </div>
-          <Field label="Note" hint="Stored exactly as typed and never rewritten (BR-07).">
+          <Field label={t('Note')} hint={t('Stored exactly as typed and never rewritten (BR-07).')}>
             <Textarea rows={2} value={note} onChange={e => setNote(e.target.value)} />
           </Field>
           <Button disabled={busy} onClick={record}>{busy ? 'Saving…' : 'Save outcome'}</Button>
@@ -425,15 +426,15 @@ function OutcomePanel({ lead, onDone }) {
             <FeedbackQuestion question={session.currentQuestion} busy={busy} onAnswer={answer} />
           ) : (
             <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm">
-              <div className="font-medium text-emerald-900">Feedback complete</div>
+              <div className="font-medium text-emerald-900">{t('Feedback complete')}</div>
               {session.summary && (
                 <p className="mt-1 text-emerald-800">
                   Root cause: <strong>{String(session.summary.rootCause).replace(/_/g, ' ').toLowerCase()}</strong>
                   {' · '}confidence {percent(session.summary.confidence)}
-                  {session.summary.lowConfidence && <Badge tone="amber" className="ml-2">low confidence</Badge>}
+                  {session.summary.lowConfidence && <Badge tone="amber" className="ms-2">low confidence</Badge>}
                 </p>
               )}
-              <Button variant="ghost" className="mt-2" onClick={() => setSession(null)}>Record another</Button>
+              <Button variant="ghost" className="mt-2" onClick={() => setSession(null)}>{t('Record another')}</Button>
             </div>
           )}
 
@@ -470,8 +471,8 @@ function FeedbackQuestion({ question, busy, onAnswer }) {
         </div>
       ) : (
         <div className="mt-2 flex gap-2">
-          <Input value={text} onChange={e => setText(e.target.value)} placeholder="Your answer" />
-          <Button disabled={busy || !text.trim()} onClick={() => onAnswer(question.sequenceNo, text)}>Send</Button>
+          <Input value={text} onChange={e => setText(e.target.value)} placeholder={t('Your answer')} />
+          <Button disabled={busy || !text.trim()} onClick={() => onAnswer(question.sequenceNo, text)}>{t('Send')}</Button>
         </div>
       )}
     </div>

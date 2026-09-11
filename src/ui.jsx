@@ -144,7 +144,7 @@ export const Table = ({ head, children }) => (
   <div className="overflow-x-auto">
     <table className="w-full text-sm">
       <thead>
-        <tr className="border-b border-slate-200 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
+        <tr className="border-b border-slate-200 text-start text-xs font-medium uppercase tracking-wide text-slate-500">
           {head.map(cell => <th key={cell} className="px-3 py-2 whitespace-nowrap">{cell}</th>)}
         </tr>
       </thead>
