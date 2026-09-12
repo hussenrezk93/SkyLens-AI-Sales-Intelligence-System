@@ -88,8 +88,13 @@ const schema = z.object({
     .url()
     .transform(value => value.replace(/\/+$/, ''))
     .default('https://dashscope-intl.aliyuncs.com'),
-  /** A model that supports web search in the key's region. */
-  QWEN_SEARCH_MODEL: z.string().trim().min(1).default('qwen3.8-flash'),
+  /**
+   * A model that supports web search in the key's region. Max by default: on
+   * the same live campaign it verified 8 of 20 proposals in the campaign's own
+   * industries, where flash verified 3 of 10 and those were steel and oil
+   * companies. It costs about 13x more per token - roughly 3.5 cents a run.
+   */
+  QWEN_SEARCH_MODEL: z.string().trim().min(1).default('qwen3.8-max'),
 
   // --- Discovery -----------------------------------------------------------
   /**

@@ -233,8 +233,23 @@ function normalise(text: string): string {
     .replace(/\b(el|al)-/g, '$1 ');
 }
 
+/**
+ * The company's name without the qualifiers a model appends to it.
+ *
+ * A live run proposed "Misr Insurance Company (Alexandria Branch)" and the
+ * check then demanded the word "branch" on the insurer's own site. Anything in
+ * brackets, and anything after a spaced dash or bar, describes the name rather
+ * than being part of it.
+ */
+export const coreName = (name: string): string =>
+  name
+    .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
+    .split(/\s+[-–—|]\s+/)[0]!
+    .replace(/\s+/g, ' ')
+    .trim();
+
 const tokensOf = (name: string): string[] =>
-  normalise(name)
+  normalise(coreName(name))
     .split(/[^\p{L}\p{N}]+/u)
     .filter(token => token.length >= 3 && !GENERIC.has(token));
 
@@ -250,7 +265,7 @@ const tokensOf = (name: string): string[] =>
  */
 export function mentionsCompany(text: string, name: string, hostname = ''): boolean {
   const haystack = normalise(text);
-  const fullName = normalise(name).replace(/\s+/g, ' ').trim();
+  const fullName = normalise(coreName(name)).replace(/\s+/g, ' ').trim();
   if (fullName.length >= 3 && haystack.includes(fullName)) return true;
 
   const tokens = tokensOf(name);
@@ -320,10 +335,19 @@ const LOCATION_SIGNS: Record<string, string[]> = {
   uae: ['uae', 'emirates', 'الامارات', 'dubai', 'دبي', 'abu dhabi', '+971'],
 };
 
-/** True when the page shows any sign of one of the target locations. */
-export function mentionsLocation(text: string, locations: string[]): boolean {
+/** Country-code domains that place a site in a market on their own. */
+const LOCATION_TLDS: Record<string, string> = {
+  egypt: '.eg', cairo: '.eg', alexandria: '.eg',
+  'saudi arabia': '.sa', 'united arab emirates': '.ae', uae: '.ae',
+};
+
+/** True when the page, or its domain, shows any sign of one of the target locations. */
+export function mentionsLocation(text: string, locations: string[], hostname = ''): boolean {
   const haystack = normalise(text);
+  const host = hostname.toLowerCase();
   return locations.some(location => {
+    const tld = LOCATION_TLDS[normalise(location).trim()];
+    if (tld && host.endsWith(tld)) return true;
     const key = normalise(location).trim();
     const signs = LOCATION_SIGNS[key] ?? [key];
     return signs.some(sign => haystack.includes(normalise(sign)));
@@ -337,6 +361,26 @@ export function mentionsLocation(text: string, locations: string[]): boolean {
  */
 const PARKING = ['hugedomains.com', 'sedo.com', 'dan.com', 'afternic.com', 'bodis.com', 'parkingcrew.net', 'above.com', 'buydomains.com', 'domainmarket.com', 'undeveloped.com', 'godaddy.com', 'namecheap.com'];
 const FOR_SALE = /this domain (?:name )?(?:is|may be) for sale|buy this domain|domain is parked/i;
+
+/**
+ * Whether a site shows the target location - on its home page, its domain, or
+ * its contact page.
+ *
+ * Home pages often say nothing about where a company is: a live run turned
+ * away two Egyptian manufacturers because their front pages never said
+ * "Egypt". The address is on the contact page, so that is read too - at most
+ * two extra fetches, and only for sites the home page did not settle.
+ */
+async function showsLocation(site: { text: string; finalUrl: string }, locations: string[], deps: VerifierDeps): Promise<boolean> {
+  const origin = new URL(site.finalUrl);
+  if (mentionsLocation(site.text, locations, origin.hostname)) return true;
+
+  for (const path of ['/contact-us', '/contact']) {
+    const page = await fetchPage(new URL(path, origin).toString(), deps);
+    if (page.ok && mentionsLocation(page.text, locations)) return true;
+  }
+  return false;
+}
 
 export interface VerifyOptions {
   /** The campaign's target locations; a site showing none of them is not a match. */
@@ -387,7 +431,7 @@ export async function verifyCandidate(
   // name matched, the site loaded, and it was a San Francisco attraction. For
   // a campaign aimed at a place, the business's own site has to show it.
   const locations = (options.locations ?? []).filter(location => location.trim().length > 0);
-  if (locations.length > 0 && !mentionsLocation(site.text, locations)) {
+  if (locations.length > 0 && !(await showsLocation(site, locations, deps))) {
     return { candidate: null, reason: 'website does not mention the target location' };
   }
 

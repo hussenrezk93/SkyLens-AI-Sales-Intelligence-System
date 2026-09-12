@@ -108,6 +108,9 @@ export class QwenSearchDriver implements SourceDriver {
     const verified: DiscoveredCandidate[] = [];
     const proposed = new Set<string>();
     const rejections: Record<string, number> = {};
+    // Which companies were turned away and why - kept on the source run so a
+    // thin result can be explained without re-running (and re-paying for) it.
+    const rejected: Array<{ company: string; website: string; reason: string }> = [];
     let requestsMade = 0;
     let searchCalls = 0;
     let inputTokens = 0;
@@ -154,8 +157,9 @@ export class QwenSearchDriver implements SourceDriver {
 
       // Checked a few at a time: each check is one to three page fetches.
       for (let index = 0; index < fresh.length; index += 4) {
-        const outcomes = await Promise.all(fresh.slice(index, index + 4).map(item => this.#verify(item, query.locations)));
-        for (const outcome of outcomes) {
+        const slice = fresh.slice(index, index + 4);
+        const outcomes = await Promise.all(slice.map(item => this.#verify(item, query.locations)));
+        for (const [position, outcome] of outcomes.entries()) {
           if (outcome.candidate) {
             const domain = hostOf(outcome.candidate.website);
             if (domain && verified.some(existing => hostOf(existing.website) === domain)) continue;
@@ -163,6 +167,9 @@ export class QwenSearchDriver implements SourceDriver {
           } else if (outcome.reason) {
             const key = outcome.reason.replace(/\s*\(.*\)$/, '');
             rejections[key] = (rejections[key] ?? 0) + 1;
+            if (rejected.length < 40) {
+              rejected.push({ company: slice[position]?.companyName ?? '', website: slice[position]?.website ?? '', reason: outcome.reason });
+            }
           }
         }
       }
@@ -204,6 +211,7 @@ export class QwenSearchDriver implements SourceDriver {
         proposed: proposed.size,
         verified: verified.length,
         rejections,
+        rejected,
         stoppedEarly,
       },
     };

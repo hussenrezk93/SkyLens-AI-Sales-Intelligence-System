@@ -313,3 +313,43 @@ describe('what the third live run taught', () => {
     assert.ok(result);
   });
 });
+
+describe('what the ERP campaign run taught', () => {
+  test('a qualifier the model appended is not part of the name', () => {
+    // "(Alexandria Branch)" made the check demand the word "branch" on the site.
+    assert.equal(mentionsCompany('misr insurance company - since 1934', 'Misr Insurance Company (Alexandria Branch)'), true);
+    assert.equal(mentionsCompany('ghazal group official site', 'Ghazal Group - Alexandria'), true);
+  });
+
+  test('a country-code domain places a site in its market', () => {
+    assert.equal(mentionsLocation('welcome', ['Egypt'], 'www.example.com.eg'), true);
+    assert.equal(mentionsLocation('welcome', ['Saudi Arabia'], 'example.sa'), true);
+    assert.equal(mentionsLocation('welcome', ['Egypt'], 'example.com'), false);
+  });
+
+  test('when the home page does not say where, the contact page is read', async () => {
+    // Two Egyptian manufacturers were turned away because their front pages
+    // never said "Egypt"; the address was on the contact page.
+    const { candidate: result } = await verifyCandidate(
+      { companyName: 'Ghazal Group', website: 'https://ghazal.example.com/', evidence: [] },
+      web({
+        'https://ghazal.example.com/': { body: '<h1>Ghazal Group</h1><p>Quality since 1980</p>' },
+        'https://ghazal.example.com/contact-us': { body: 'Head office: Borg El Arab, Alexandria, Egypt' },
+      }),
+      { locations: ['Egypt'] },
+    );
+    assert.ok(result);
+  });
+
+  test('no sign anywhere is still a rejection', async () => {
+    const { candidate: result } = await verifyCandidate(
+      { companyName: 'Pier 39', website: 'https://pier39.example.com/', evidence: [] },
+      web({
+        'https://pier39.example.com/': { body: '<h1>PIER 39</h1>' },
+        'https://pier39.example.com/contact': { body: 'Beach Street, San Francisco' },
+      }),
+      { locations: ['Egypt'] },
+    );
+    assert.equal(result, null);
+  });
+});

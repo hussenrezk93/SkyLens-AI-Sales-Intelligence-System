@@ -67,6 +67,7 @@ const GEMINI_RATES: Record<string, ModelRate> = {
  * with AI_PRICING_JSON when the key belongs to one.
  */
 const QWEN_RATES: Record<string, ModelRate> = {
+  'qwen3.8-max': { input: 2, output: 6 },
   'qwen3.8-flash': { input: 0.15, output: 0.47 },
 };
 
