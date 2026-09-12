@@ -30,33 +30,50 @@ const log = childLogger('discovery-osm');
 
 type Filter = string;
 
-/** Campaign industry wording -> OSM tag filters. Arabic and English both. */
-const CATEGORIES: Array<{ match: RegExp; filters: Filter[] }> = [
+/**
+ * Campaign wording -> OSM tag filters, in Arabic and English.
+ *
+ * Each category names the industry it belongs to, so a place found through the
+ * goal ("wedding halls") can still be labelled with the campaign industry it
+ * serves ("Hospitality") and match it in fit scoring.
+ */
+const CATEGORIES: Array<{ match: RegExp; industry: string; filters: Filter[] }> = [
   {
     match: /restaurant|food|f&b|beverage|cafe|coffee|bakery|مطعم|مطاعم|اغذي|أغذي|كافيه|مخبز/i,
+    industry: 'Food and beverage',
     filters: ['["amenity"~"^(restaurant|cafe|fast_food|food_court|ice_cream)$"]', '["shop"~"^(bakery|pastry|confectionery|butcher|deli|coffee|beverages)$"]'],
   },
   {
     match: /health|medical|hospital|clinic|pharma|dental|صح|طب|مستشف|عياد|صيدل/i,
+    industry: 'Healthcare',
     filters: ['["amenity"~"^(hospital|clinic|doctors|dentist|pharmacy)$"]', '["healthcare"]'],
   },
   {
     match: /education|school|universit|college|training|academy|تعليم|مدرس|جامع|اكاديمي|أكاديمي/i,
+    industry: 'Education',
     filters: ['["amenity"~"^(school|university|college|kindergarten|language_school|driving_school|training)$"]'],
   },
-  { match: /retail|shop|store|تجزئ|محل|متجر/i, filters: ['["shop"]'] },
+  { match: /retail|shop|store|تجزئ|محل|متجر/i, industry: 'Retail', filters: ['["shop"]'] },
   {
     match: /hospitality|hotel|touris|فندق|فنادق|ضياف|سياح/i,
+    industry: 'Hospitality',
     filters: ['["tourism"~"^(hotel|hostel|guest_house|motel|apartment|resort)$"]'],
   },
-  { match: /real estate|property|developer|عقار/i, filters: ['["office"~"^(estate_agent|property_management)$"]', '["shop"="estate_agent"]'] },
-  { match: /software|\bit\b|technolog|tech|تكنولوج|برمج/i, filters: ['["office"~"^(it|telecommunication)$"]'] },
-  { match: /financ|bank|insurance|accounting|بنك|تامين|تأمين|محاسب/i, filters: ['["office"~"^(insurance|financial|accountant|tax_advisor)$"]'] },
-  { match: /manufactur|factory|industr|مصنع|تصنيع|صناع/i, filters: ['["man_made"="works"]', '["industrial"]', '["craft"]'] },
-  { match: /legal|law|lawyer|محام/i, filters: ['["office"="lawyer"]'] },
-  { match: /automotive|\bcar\b|cars|سيار/i, filters: ['["shop"~"^(car|car_repair|car_parts|tyres)$"]'] },
-  { match: /fitness|gym|sport|رياض|جيم/i, filters: ['["leisure"~"^(fitness_centre|sports_centre)$"]'] },
-  { match: /beauty|salon|spa|تجميل|صالون/i, filters: ['["shop"~"^(beauty|hairdresser|cosmetics)$"]'] },
+  {
+    // A live campaign asked for "قاعات افراح او قاعه موتمرات" - wedding and
+    // conference halls - and the map was never asked for either.
+    match: /wedding|event|venue|banquet|conference|ballroom|قاع|افراح|أفراح|فرح|مؤتمر|موتمر|مناسبات/i,
+    industry: 'Hospitality',
+    filters: ['["amenity"~"^(events_venue|conference_centre|community_centre|social_centre)$"]', '["tourism"="hotel"]'],
+  },
+  { match: /real estate|property|developer|عقار/i, industry: 'Real Estate', filters: ['["office"~"^(estate_agent|property_management)$"]', '["shop"="estate_agent"]'] },
+  { match: /software|\bit\b|technolog|tech|تكنولوج|برمج/i, industry: 'Technology', filters: ['["office"~"^(it|telecommunication)$"]'] },
+  { match: /financ|bank|insurance|accounting|بنك|تامين|تأمين|محاسب/i, industry: 'Finance', filters: ['["office"~"^(insurance|financial|accountant|tax_advisor)$"]'] },
+  { match: /manufactur|factory|industr|مصنع|تصنيع|صناع/i, industry: 'Manufacturing', filters: ['["man_made"="works"]', '["industrial"]', '["craft"]'] },
+  { match: /legal|law|lawyer|محام/i, industry: 'Legal', filters: ['["office"="lawyer"]'] },
+  { match: /automotive|\bcar\b|cars|سيار/i, industry: 'Automotive', filters: ['["shop"~"^(car|car_repair|car_parts|tyres)$"]'] },
+  { match: /fitness|gym|sport|رياض|جيم/i, industry: 'Fitness', filters: ['["leisure"~"^(fitness_centre|sports_centre)$"]'] },
+  { match: /beauty|salon|spa|تجميل|صالون/i, industry: 'Beauty', filters: ['["shop"~"^(beauty|hairdresser|cosmetics)$"]'] },
 ];
 
 /** When no industry maps, ordinary businesses with an office or a shop. */
@@ -108,6 +125,56 @@ export function filtersFor(industries: string[]): { filters: Filter[]; labels: M
   return { filters, labels };
 }
 
+/**
+ * What to search the map for: the goal's categories when it names any, the
+ * industries otherwise.
+ *
+ * The goal is the clearest statement of intent a campaign has - the same lesson
+ * the web-search source learned. A campaign with six broad industries and the
+ * goal "wedding or conference halls" wants halls; searching all six industries
+ * would bury them. Each filter is labelled with the campaign industry it serves,
+ * so fit scoring still matches.
+ */
+export function filtersForCampaign(query: Pick<DiscoveryQuery, 'industries' | 'goal'>): { filters: Filter[]; labels: Map<Filter, string> } {
+  const goal = query.goal?.trim() ?? '';
+  const fromGoal = CATEGORIES.filter(category => category.match.test(goal));
+  if (fromGoal.length === 0) return filtersFor(query.industries);
+
+  const filters: Filter[] = [];
+  const labels = new Map<Filter, string>();
+  for (const category of fromGoal) {
+    const campaignIndustry = query.industries.find(industry => industry.toLowerCase() === category.industry.toLowerCase()) ?? category.industry;
+    for (const filter of category.filters) {
+      if (labels.has(filter)) continue;
+      labels.set(filter, campaignIndustry);
+      filters.push(filter);
+    }
+  }
+  return { filters, labels };
+}
+
+/**
+ * The cities a country-wide campaign is searched in.
+ *
+ * A whole country is too large for a shared Overpass server: a live query for
+ * "Egypt" ran into the 90-second limit and came back as an empty success. The
+ * largest cities are where most businesses are, and each is quick to search.
+ */
+const COUNTRY_CITIES: Record<string, string[]> = {
+  egypt: ['Cairo, Egypt', 'Alexandria, Egypt', 'Giza, Egypt'],
+  مصر: ['Cairo, Egypt', 'Alexandria, Egypt', 'Giza, Egypt'],
+  'saudi arabia': ['Riyadh, Saudi Arabia', 'Jeddah, Saudi Arabia'],
+  'united arab emirates': ['Dubai, United Arab Emirates', 'Abu Dhabi, United Arab Emirates'],
+  uae: ['Dubai, United Arab Emirates', 'Abu Dhabi, United Arab Emirates'],
+};
+
+/** Cities the campaign actually names, in its goal or its locations. */
+export function namedCities(query: Pick<DiscoveryQuery, 'locations' | 'goal'>): string[] {
+  const fromGoal = CITIES.filter(city => city.match.test(query.goal ?? '')).map(city => city.query);
+  const fromLocations = query.locations.flatMap(location => CITIES.filter(item => item.match.test(location)).map(item => item.query));
+  return [...new Set([...fromGoal, ...fromLocations])];
+}
+
 /** Places to geocode, most specific first: cities named in the goal, then the locations as typed. */
 export function placesFor(query: Pick<DiscoveryQuery, 'locations' | 'goal'>): string[] {
   const fromGoal = CITIES.filter(city => city.match.test(query.goal ?? '')).map(city => city.query);
@@ -115,7 +182,12 @@ export function placesFor(query: Pick<DiscoveryQuery, 'locations' | 'goal'>): st
     const city = CITIES.find(item => item.match.test(location));
     return city ? [city.query] : [location];
   });
-  return [...new Set([...fromGoal, ...fromLocations])].filter(place => place.trim().length > 0);
+  const places = [...new Set([...fromGoal, ...fromLocations])].filter(place => place.trim().length > 0);
+
+  // A named city is searched on its own. Only a campaign that names no city
+  // at all is spread across the country's main ones.
+  if (places.some(place => place.includes(','))) return places.filter(place => place.includes(','));
+  return [...new Set(places.flatMap(place => COUNTRY_CITIES[place.trim().toLowerCase()] ?? [place]))];
 }
 
 interface Geocoded {
@@ -157,10 +229,13 @@ export class OsmPlacesDriver implements SourceDriver {
   readonly simulated = false;
   readonly #fetch: typeof fetch;
   readonly #verifier: VerifierDeps;
+  readonly #geocodeSpacingMs: number;
 
   constructor(options: OsmDriverOptions = {}) {
     this.#fetch = options.fetchImpl ?? fetch;
     this.#verifier = options.verifier ?? {};
+    // Tests pass their own fetch and have no rate limit to respect.
+    this.#geocodeSpacingMs = options.fetchImpl ? 0 : 1100;
   }
 
   async discover(query: DiscoveryQuery, config: Record<string, unknown>): Promise<DiscoveryResult> {
@@ -168,22 +243,29 @@ export class OsmPlacesDriver implements SourceDriver {
     const maxResults = typeof config.maxResultsPerRun === 'number' ? Math.min(200, Math.max(1, config.maxResultsPerRun)) : 50;
     const requested = Math.min(query.limit, maxResults);
 
-    const place = await this.#geocode(placesFor(query));
-    if (!place) {
+    const places = await this.#geocodeAll(placesFor(query));
+    if (places.length === 0) {
       throw new Error(
         `OpenStreetMap could not find the campaign location (${placesFor(query).join(', ') || 'none given'}). Add a city or country to the campaign.`,
       );
     }
 
-    const { filters, labels } = filtersFor(query.industries);
-    const elements = await this.#overpass(place, filters, requested * 4);
+    const { filters, labels } = filtersForCampaign(query);
+
+    // City by city, until there is enough to choose from.
+    const elements: Array<OsmElement & { place: string }> = [];
+    for (const place of places) {
+      const found = await this.#overpass(place, filters, requested * 4);
+      elements.push(...found.map(element => ({ ...element, place: place.label })));
+      if (elements.length >= requested * 4) break;
+    }
 
     const excluded = query.excludeKeywords.map(keyword => keyword.toLowerCase()).filter(Boolean);
     // Places this campaign already has, and places sellers called a wrong fit,
     // are not handed back: a second run should bring new businesses.
     const alreadyHave = nameSet([...(query.memory?.known ?? []), ...(query.memory?.wrongFit ?? []).map(item => item.name)]);
     const seen = new Set<string>();
-    const listed: Array<{ element: OsmElement; candidate: DiscoveredCandidate }> = [];
+    const listed: Array<{ element: OsmElement & { place: string }; candidate: DiscoveredCandidate }> = [];
 
     for (const element of elements) {
       const tags = element.tags ?? {};
@@ -214,11 +296,11 @@ export class OsmPlacesDriver implements SourceDriver {
           companyName: name,
           website: website ? (/^https?:\/\//i.test(website) ? website : `https://${website}`) : undefined,
           industry,
-          location: street ? `${street} - ${place.label}` : place.label,
+          location: street ? `${street} - ${element.place}` : element.place,
           contacts: phone || email ? [{ phone, email }] : undefined,
           evidence: [
             {
-              claim: `Listed on OpenStreetMap as a ${kind.replace(/_/g, ' ')} in ${place.label}`,
+              claim: `Listed on OpenStreetMap as a ${kind.replace(/_/g, ' ')} in ${element.place}`,
               sourceName: 'OpenStreetMap',
               sourceUrl: osmUrl,
               confidence: 0.8,
@@ -254,7 +336,7 @@ export class OsmPlacesDriver implements SourceDriver {
       }
     }
 
-    log.info({ place: place.label, found: elements.length, usable: listed.length, returned: results.length }, 'OpenStreetMap discovery finished');
+    log.info({ places: places.map(item => item.label), found: elements.length, usable: listed.length, returned: results.length }, 'OpenStreetMap discovery finished');
 
     return {
       candidates: results,
@@ -264,8 +346,8 @@ export class OsmPlacesDriver implements SourceDriver {
         provider: this.provider,
         engine: 'openstreetmap',
         live: true,
-        place: place.label,
-        areaId: place.areaId,
+        place: places.map(item => item.label).join(' | '),
+        areaIds: places.map(item => item.areaId),
         filters,
         industries: query.industries,
         requested,
@@ -300,6 +382,20 @@ export class OsmPlacesDriver implements SourceDriver {
     }
 
     return { candidate: { ...candidate, website: undefined }, websiteVerified: false, websiteDropped: true };
+  }
+
+  /**
+   * Every place that resolves. Nominatim's policy is one request a second, so
+   * lookups after the first wait their turn.
+   */
+  async #geocodeAll(places: string[]): Promise<Geocoded[]> {
+    const found: Geocoded[] = [];
+    for (const [index, place] of places.entries()) {
+      if (index > 0) await new Promise(resolve => setTimeout(resolve, this.#geocodeSpacingMs));
+      const hit = await this.#geocode([place]);
+      if (hit) found.push(hit);
+    }
+    return found;
   }
 
   async #geocode(places: string[]): Promise<Geocoded | null> {
@@ -345,7 +441,14 @@ export class OsmPlacesDriver implements SourceDriver {
     for (const endpoint of env.OSM_OVERPASS_URL) {
       try {
         const response = await this.#get(endpoint, 'Overpass', { method: 'POST', body: new URLSearchParams({ data: body }) });
-        const json = (await response.json()) as { elements?: OsmElement[] };
+        const json = (await response.json()) as { elements?: OsmElement[]; remark?: string };
+
+        // Overpass reports a query it gave up on as a 200 with no elements and
+        // a remark. Read as "nothing found", a live country-wide search looked
+        // like an empty country after 94 seconds.
+        if (json.remark && /timed out|runtime error|out of memory|too many/i.test(json.remark)) {
+          throw new Error(`OpenStreetMap stopped the search before finishing (${json.remark.slice(0, 120)}). Name a city in the campaign to search a smaller area.`);
+        }
         return json.elements ?? [];
       } catch (error) {
         lastError = error;

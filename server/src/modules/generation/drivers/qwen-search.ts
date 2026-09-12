@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { env } from '../../../config/env.js';
 import { childLogger } from '../../../core/logger.js';
 import { verifyCandidate, type VerifierDeps } from '../pipeline/page-verifier.js';
-import { placesFor, targetsSmallFirms } from './osm-places.js';
+import { namedCities, targetsSmallFirms } from './osm-places.js';
 import { EMPTY_MEMORY, nameSet } from '../discovery-memory.js';
 
 /**
@@ -13,7 +13,10 @@ import { EMPTY_MEMORY, nameSet } from '../discovery-memory.js';
  * was verified against "Egypt", so Cairo firms passed and made up half of it.
  */
 export function targetPlaces(query: Pick<DiscoveryQuery, 'locations' | 'goal'>): { prompt: string; verify: string[] } {
-  const cities = placesFor(query).filter(place => place.includes(','));
+  // Only cities the campaign names. A country-wide campaign stays
+  // country-wide here; spreading it over the main cities is a limit of the map
+  // server, not something web search needs.
+  const cities = namedCities(query);
   if (cities.length > 0) {
     return { prompt: cities.join(' or '), verify: cities.map(place => place.split(',')[0]!.trim()) };
   }

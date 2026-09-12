@@ -396,9 +396,7 @@ export async function runJob(options: StartJobOptions): Promise<void> {
     await finish(
       jobId,
       status,
-      status === 'PARTIAL'
-        ? `Produced ${completed} of ${remaining} requested leads; the quality threshold limited the volume`
-        : null,
+      status === 'PARTIAL' ? shortfallReason(completed, remaining, merged.length, excluded) : null,
     );
 
     jobLog.info(
@@ -582,6 +580,23 @@ async function persistLead(input: {
   });
 
   return { qualified: score.qualificationStatus === 'QUALIFIED', excluded: false };
+}
+
+/**
+ * Why a job produced fewer leads than asked - the actual reason.
+ *
+ * It used to say "the quality threshold limited the volume" every time. A live
+ * job that produced 3 of 10 had not dropped a single lead for quality: the
+ * sources had only found 3. Telling someone to lower a quality bar that was
+ * never the problem sends them the wrong way.
+ */
+export function shortfallReason(completed: number, requested: number, discovered: number, excluded: number): string {
+  const head = `Produced ${completed} of ${requested} requested leads`;
+  if (discovered < requested) {
+    return `${head}: the sources found only ${discovered} usable ${discovered === 1 ? 'company' : 'companies'}. Broaden the campaign - a clearer goal, more industries, or a named city.`;
+  }
+  if (excluded > 0) return `${head}: ${excluded} found ${excluded === 1 ? 'company was' : 'companies were'} excluded by accepted learning rules.`;
+  return `${head}; the quality threshold limited the volume.`;
 }
 
 /** Round-robin across sources, keeping each source's own order. */

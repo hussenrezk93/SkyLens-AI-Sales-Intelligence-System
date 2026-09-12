@@ -662,3 +662,14 @@ describe('sources take turns', () => {
     assert.deepEqual(order, ['big 1', 'local 1', 'big 2', 'local 2', 'big 3']);
   });
 });
+
+describe('why a job came up short', () => {
+  test('says the sources found too few, when that is what happened', async () => {
+    // A live job produced 3 of 10 and blamed "the quality threshold" - the
+    // sources had only found 3.
+    const { shortfallReason } = await import('./job-runner.js');
+    assert.match(shortfallReason(3, 10, 3, 0), /sources found only 3 usable companies/);
+    assert.match(shortfallReason(6, 10, 14, 0), /quality threshold/);
+    assert.match(shortfallReason(6, 10, 14, 2), /excluded by accepted learning rules/);
+  });
+});

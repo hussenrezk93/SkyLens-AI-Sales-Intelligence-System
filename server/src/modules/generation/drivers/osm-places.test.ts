@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test, { describe } from 'node:test';
-import { OsmPlacesDriver, filtersFor, isChainBranch, placesFor, targetsSmallFirms } from './osm-places.js';
+import { OsmPlacesDriver, filtersFor, filtersForCampaign, isChainBranch, placesFor, targetsSmallFirms } from './osm-places.js';
 import type { DiscoveryQuery } from './types.js';
 
 /**
@@ -56,7 +56,8 @@ describe('what to search for', () => {
 
   test('a city in the goal wins over a country in the locations', () => {
     // "ERP in Alexandria" with location "Egypt" should be searched in Alexandria.
-    assert.deepEqual(placesFor({ locations: ['Egypt'], goal: 'need ERP in Alexandria' }), ['Alexandria, Egypt', 'Egypt']);
+    // A named city is searched on its own - not the city and then all of Egypt.
+    assert.deepEqual(placesFor({ locations: ['Egypt'], goal: 'need ERP in Alexandria' }), ['Alexandria, Egypt']);
     assert.deepEqual(placesFor({ locations: ['الإسكندرية'], goal: '' }), ['Alexandria, Egypt']);
   });
 });
@@ -157,5 +158,61 @@ describe('learning from earlier runs (maps)', () => {
     const memory = { known: ['Kadoura'], rejected: [], good: [], wrongFit: [] };
     const result = await driver.discover({ ...QUERY, memory } as DiscoveryQuery, {});
     assert.deepEqual(result.candidates.map(item => item.companyName), ['New Place']);
+  });
+});
+
+describe('what the ATHAR campaign taught', () => {
+  test('the goal decides the categories when it names any', () => {
+    // Goal "wedding or conference halls" with six broad industries: the map
+    // was searched for all six and never for halls.
+    const { filters, labels } = filtersForCampaign({
+      industries: ['Retail', 'Healthcare', 'Hospitality'],
+      goal: 'قاعات افراح او قاعه موتمرات',
+    });
+    assert.ok(filters.some(filter => filter.includes('events_venue')));
+    assert.equal(filters.some(filter => filter.includes('hospital')), false, 'the broad industries are not searched');
+    assert.equal(labels.get(filters[0] ?? ''), 'Hospitality', 'labelled with the campaign industry it serves');
+  });
+
+  test('a goal with no recognisable category falls back to the industries', () => {
+    const { filters } = filtersForCampaign({ industries: ['Healthcare'], goal: 'companies that need ERP' });
+    assert.ok(filters.some(filter => filter.includes('hospital')));
+  });
+
+  test('a country with no city is spread over its main cities', () => {
+    // A whole country is past a shared server's time limit.
+    assert.deepEqual(placesFor({ locations: ['Egypt'], goal: 'wedding halls' }), ['Cairo, Egypt', 'Alexandria, Egypt', 'Giza, Egypt']);
+  });
+
+  test('each city is searched, and each place keeps the city it was found in', async () => {
+    const bodies: string[] = [];
+    let geocoded = 0;
+    const fetchImpl = (async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/search?')) {
+        geocoded += 1;
+        return Response.json([{ osm_type: 'relation', osm_id: 100 + geocoded, lat: '30', lon: '31' }]);
+      }
+      bodies.push(String(init?.body ?? ''));
+      const city = bodies.length;
+      return Response.json({ elements: [{ type: 'node', id: city, tags: { amenity: 'events_venue', name: `Hall ${city}`, phone: `${city}` } }] });
+    }) as typeof fetch;
+
+    const result = await new OsmPlacesDriver({ fetchImpl, verifier: { fetchImpl } }).discover(
+      { ...QUERY, industries: ['Hospitality'], goal: 'wedding halls', locations: ['Egypt'], limit: 30 } as DiscoveryQuery,
+      {},
+    );
+
+    assert.equal(bodies.length, 3, 'one query per city');
+    assert.deepEqual(result.candidates.map(item => item.location), ['Cairo, Egypt', 'Alexandria, Egypt', 'Giza, Egypt']);
+  });
+
+  test('a query Overpass gave up on is a failure, not an empty city', async () => {
+    const fetchImpl = (async (input: string | URL) =>
+      String(input).includes('/search?')
+        ? Response.json([{ osm_type: 'relation', osm_id: 1, lat: '30', lon: '31' }])
+        : Response.json({ elements: [], remark: 'runtime error: Query timed out in "query" at line 3 after 90 seconds.' })) as typeof fetch;
+
+    await assert.rejects(new OsmPlacesDriver({ fetchImpl }).discover(QUERY, {}), /stopped the search before finishing/);
   });
 });
