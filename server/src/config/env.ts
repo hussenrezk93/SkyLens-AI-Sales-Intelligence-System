@@ -106,6 +106,23 @@ const schema = z.object({
   // Blank means unset, like every optional here - a bare `DISCOVERY_PROVIDER=`
   // line must not stop the server starting.
   DISCOVERY_PROVIDER: optionalText.pipe(z.enum(['qwen', 'gemini']).optional()),
+  /**
+   * OpenStreetMap services behind the MAPS_BUSINESS_DATABASE connector. The
+   * public instances are free and keyless but ask for modest use; commercial
+   * use belongs on a self-hosted or paid instance - point these at it.
+   */
+  /**
+   * Comma-separated, tried in order. The main public instance answers 504 when
+   * it is overloaded - its own documentation says so - so a second one is
+   * listed as a fallback.
+   */
+  OSM_OVERPASS_URL: z
+    .string()
+    .default('https://overpass-api.de/api/interpreter,https://overpass.private.coffee/api/interpreter')
+    .transform(value => value.split(',').map(url => url.trim()).filter(Boolean)),
+  OSM_NOMINATIM_URL: z.string().url().default('https://nominatim.openstreetmap.org'),
+  /** Both services reject anonymous clients; identify the application. */
+  OSM_USER_AGENT: z.string().trim().min(3).default('SkyLensLeadDiscovery/1.0 (B2B lead research)'),
 
   // --- Estimation (BRD 7.3: the default average cost must be adjustable) ---
   /** JSON map of quality mode to { costPerLead, secondsPerLead }. */

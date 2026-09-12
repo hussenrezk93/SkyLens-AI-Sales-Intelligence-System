@@ -1,0 +1,363 @@
+import { env } from '../../../config/env.js';
+import { childLogger } from '../../../core/logger.js';
+import { verifyCandidate, type VerifierDeps } from '../pipeline/page-verifier.js';
+import type { DiscoveredCandidate, DiscoveryQuery, DiscoveryResult, SourceDriver } from './types.js';
+
+/**
+ * Discovery from OpenStreetMap - businesses that are actually on the map.
+ *
+ * The language-model source recalls companies, and what it recalls are famous
+ * ones: asked for small firms in Alexandria it proposed steel mills, a port
+ * authority and a Saudi bank. OpenStreetMap lists what is physically there -
+ * the clinic on the corner, the neighbourhood bakery - which is the size of
+ * business a campaign for 11-50 employees is after. Nothing here is generated:
+ * every candidate is a mapped place, and its OSM page is its first piece of
+ * evidence.
+ *
+ * Industries become OSM tags through a fixed table rather than a model, so the
+ * query is predictable and testable. The place comes from Nominatim, OSM's own
+ * geocoder; a city named in the campaign goal wins over a country in its
+ * locations, because a country-wide query is slower and far less targeted.
+ *
+ * Both services are free and keyless, with usage policies: identify the
+ * application, one request at a time, keep volume modest - and commercial use
+ * belongs on a self-hosted or paid instance, which is what OSM_OVERPASS_URL and
+ * OSM_NOMINATIM_URL are for.
+ */
+
+const log = childLogger('discovery-osm');
+
+type Filter = string;
+
+/** Campaign industry wording -> OSM tag filters. Arabic and English both. */
+const CATEGORIES: Array<{ match: RegExp; filters: Filter[] }> = [
+  {
+    match: /restaurant|food|f&b|beverage|cafe|coffee|bakery|مطعم|مطاعم|اغذي|أغذي|كافيه|مخبز/i,
+    filters: ['["amenity"~"^(restaurant|cafe|fast_food|food_court|ice_cream)$"]', '["shop"~"^(bakery|pastry|confectionery|butcher|deli|coffee|beverages)$"]'],
+  },
+  {
+    match: /health|medical|hospital|clinic|pharma|dental|صح|طب|مستشف|عياد|صيدل/i,
+    filters: ['["amenity"~"^(hospital|clinic|doctors|dentist|pharmacy)$"]', '["healthcare"]'],
+  },
+  {
+    match: /education|school|universit|college|training|academy|تعليم|مدرس|جامع|اكاديمي|أكاديمي/i,
+    filters: ['["amenity"~"^(school|university|college|kindergarten|language_school|driving_school|training)$"]'],
+  },
+  { match: /retail|shop|store|تجزئ|محل|متجر/i, filters: ['["shop"]'] },
+  {
+    match: /hospitality|hotel|touris|فندق|فنادق|ضياف|سياح/i,
+    filters: ['["tourism"~"^(hotel|hostel|guest_house|motel|apartment|resort)$"]'],
+  },
+  { match: /real estate|property|developer|عقار/i, filters: ['["office"~"^(estate_agent|property_management)$"]', '["shop"="estate_agent"]'] },
+  { match: /software|\bit\b|technolog|tech|تكنولوج|برمج/i, filters: ['["office"~"^(it|telecommunication)$"]'] },
+  { match: /financ|bank|insurance|accounting|بنك|تامين|تأمين|محاسب/i, filters: ['["office"~"^(insurance|financial|accountant|tax_advisor)$"]'] },
+  { match: /manufactur|factory|industr|مصنع|تصنيع|صناع/i, filters: ['["man_made"="works"]', '["industrial"]', '["craft"]'] },
+  { match: /legal|law|lawyer|محام/i, filters: ['["office"="lawyer"]'] },
+  { match: /automotive|\bcar\b|cars|سيار/i, filters: ['["shop"~"^(car|car_repair|car_parts|tyres)$"]'] },
+  { match: /fitness|gym|sport|رياض|جيم/i, filters: ['["leisure"~"^(fitness_centre|sports_centre)$"]'] },
+  { match: /beauty|salon|spa|تجميل|صالون/i, filters: ['["shop"~"^(beauty|hairdresser|cosmetics)$"]'] },
+];
+
+/** When no industry maps, ordinary businesses with an office or a shop. */
+const FALLBACK: Filter[] = ['["office"~"^(company|consulting|it)$"]', '["shop"]'];
+
+/**
+ * Cities a campaign goal names more often than its location fields do. A goal
+ * of "companies that need ERP in Alexandria" with location "Egypt" should be
+ * searched in Alexandria.
+ */
+const CITIES: Array<{ match: RegExp; query: string }> = [
+  { match: /alexandria|الاسكندري|الإسكندري|اسكندري/i, query: 'Alexandria, Egypt' },
+  { match: /\bcairo\b|القاهر/i, query: 'Cairo, Egypt' },
+  { match: /\bgiza\b|الجيز/i, query: 'Giza, Egypt' },
+  { match: /mansoura|المنصور/i, query: 'Mansoura, Egypt' },
+  { match: /tanta|طنطا/i, query: 'Tanta, Egypt' },
+  { match: /port said|بورسعيد|بور سعيد/i, query: 'Port Said, Egypt' },
+  { match: /\bsuez\b|السويس/i, query: 'Suez, Egypt' },
+  { match: /ismailia|الاسماعيلي|الإسماعيلي/i, query: 'Ismailia, Egypt' },
+  { match: /hurghada|الغردق/i, query: 'Hurghada, Egypt' },
+  { match: /luxor|الاقصر|الأقصر/i, query: 'Luxor, Egypt' },
+  { match: /aswan|اسوان|أسوان/i, query: 'Aswan, Egypt' },
+  { match: /riyadh|الرياض/i, query: 'Riyadh, Saudi Arabia' },
+  { match: /jeddah|جده|جدة/i, query: 'Jeddah, Saudi Arabia' },
+  { match: /dubai|دبي/i, query: 'Dubai, United Arab Emirates' },
+  { match: /abu dhabi|ابوظبي|أبوظبي|ابو ظبي/i, query: 'Abu Dhabi, United Arab Emirates' },
+];
+
+export function filtersFor(industries: string[]): { filters: Filter[]; labels: Map<Filter, string> } {
+  const filters: Filter[] = [];
+  const labels = new Map<Filter, string>();
+
+  for (const industry of industries) {
+    for (const category of CATEGORIES) {
+      if (!category.match.test(industry)) continue;
+      for (const filter of category.filters) {
+        if (!labels.has(filter)) {
+          labels.set(filter, industry);
+          filters.push(filter);
+        }
+      }
+    }
+  }
+
+  if (filters.length === 0) {
+    for (const filter of FALLBACK) labels.set(filter, industries[0] ?? 'Business');
+    filters.push(...FALLBACK);
+  }
+  return { filters, labels };
+}
+
+/** Places to geocode, most specific first: cities named in the goal, then the locations as typed. */
+export function placesFor(query: Pick<DiscoveryQuery, 'locations' | 'goal'>): string[] {
+  const fromGoal = CITIES.filter(city => city.match.test(query.goal ?? '')).map(city => city.query);
+  const fromLocations = query.locations.flatMap(location => {
+    const city = CITIES.find(item => item.match.test(location));
+    return city ? [city.query] : [location];
+  });
+  return [...new Set([...fromGoal, ...fromLocations])].filter(place => place.trim().length > 0);
+}
+
+interface Geocoded {
+  label: string;
+  areaId: number | null;
+  lat: number;
+  lon: number;
+}
+
+interface OsmElement {
+  type: 'node' | 'way' | 'relation';
+  id: number;
+  tags?: Record<string, string>;
+}
+
+const KIND_TAGS = ['amenity', 'shop', 'office', 'tourism', 'healthcare', 'craft', 'industrial', 'man_made', 'leisure'];
+
+export interface OsmDriverOptions {
+  fetchImpl?: typeof fetch;
+  verifier?: VerifierDeps;
+}
+
+export class OsmPlacesDriver implements SourceDriver {
+  readonly provider = 'MAPS_BUSINESS_DATABASE' as const;
+  readonly simulated = false;
+  readonly #fetch: typeof fetch;
+  readonly #verifier: VerifierDeps;
+
+  constructor(options: OsmDriverOptions = {}) {
+    this.#fetch = options.fetchImpl ?? fetch;
+    this.#verifier = options.verifier ?? {};
+  }
+
+  async discover(query: DiscoveryQuery, config: Record<string, unknown>): Promise<DiscoveryResult> {
+    const startedAt = performance.now();
+    const maxResults = typeof config.maxResultsPerRun === 'number' ? Math.min(200, Math.max(1, config.maxResultsPerRun)) : 50;
+    const requested = Math.min(query.limit, maxResults);
+
+    const place = await this.#geocode(placesFor(query));
+    if (!place) {
+      throw new Error(
+        `OpenStreetMap could not find the campaign location (${placesFor(query).join(', ') || 'none given'}). Add a city or country to the campaign.`,
+      );
+    }
+
+    const { filters, labels } = filtersFor(query.industries);
+    const elements = await this.#overpass(place, filters, requested * 4);
+
+    const excluded = query.excludeKeywords.map(keyword => keyword.toLowerCase()).filter(Boolean);
+    const seen = new Set<string>();
+    const listed: Array<{ element: OsmElement; candidate: DiscoveredCandidate }> = [];
+
+    for (const element of elements) {
+      const tags = element.tags ?? {};
+      const name = tags['name:en'] ?? tags.name;
+      if (!name) continue;
+      if (excluded.some(keyword => name.toLowerCase().includes(keyword))) continue;
+
+      const website = tags.website ?? tags['contact:website'] ?? tags.url;
+      const phone = tags.phone ?? tags['contact:phone'] ?? tags['contact:mobile'];
+      const email = tags.email ?? tags['contact:email'];
+      // A lead nobody can reach is not one a sales team can use.
+      if (!website && !phone && !email) continue;
+
+      const key = `${name.toLowerCase()}|${(website ?? '').toLowerCase()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      const kind = KIND_TAGS.map(tag => tags[tag]).find(Boolean) ?? 'business';
+      const matchedFilter = filters.find(filter => filterMatches(filter, tags));
+      const industry = `${labels.get(matchedFilter ?? '') ?? query.industries[0] ?? 'Business'} - ${kind.replace(/_/g, ' ')}`;
+      const osmUrl = `https://www.openstreetmap.org/${element.type}/${element.id}`;
+      const street = [tags['addr:street'], tags['addr:city'] ?? tags['addr:suburb']].filter(Boolean).join(', ');
+
+      listed.push({
+        element,
+        candidate: {
+          companyName: name,
+          website: website ? (/^https?:\/\//i.test(website) ? website : `https://${website}`) : undefined,
+          industry,
+          location: street ? `${street} - ${place.label}` : place.label,
+          contacts: phone || email ? [{ phone, email }] : undefined,
+          evidence: [
+            {
+              claim: `Listed on OpenStreetMap as a ${kind.replace(/_/g, ' ')} in ${place.label}`,
+              sourceName: 'OpenStreetMap',
+              sourceUrl: osmUrl,
+              confidence: 0.8,
+            },
+          ],
+        },
+      });
+    }
+
+    // Places with a website first: they can reach Qualified; the rest cannot.
+    listed.sort((a, b) => Number(Boolean(b.candidate.website)) - Number(Boolean(a.candidate.website)));
+
+    const results: DiscoveredCandidate[] = [];
+    let websitesVerified = 0;
+    let websitesDropped = 0;
+
+    for (let index = 0; index < listed.length && results.length < requested; index += 4) {
+      const batch = listed.slice(index, index + 4);
+      const checked = await Promise.all(batch.map(item => this.#check(item.candidate)));
+
+      for (const outcome of checked) {
+        if (results.length >= requested) break;
+        if (outcome.websiteVerified) websitesVerified += 1;
+        if (outcome.websiteDropped) websitesDropped += 1;
+        results.push(outcome.candidate);
+      }
+    }
+
+    log.info({ place: place.label, found: elements.length, usable: listed.length, returned: results.length }, 'OpenStreetMap discovery finished');
+
+    return {
+      candidates: results,
+      // Free and keyless: nothing to charge against the budget.
+      searchCalls: 0,
+      requestPayload: {
+        provider: this.provider,
+        engine: 'openstreetmap',
+        live: true,
+        place: place.label,
+        areaId: place.areaId,
+        filters,
+        industries: query.industries,
+        requested,
+        found: elements.length,
+        usable: listed.length,
+        returned: results.length,
+        websitesVerified,
+        // A mapped business whose website no longer works is kept - it is on
+        // the map - but without the dead link, and it cannot reach Qualified.
+        websitesDropped,
+        durationMs: Math.round(performance.now() - startedAt),
+      },
+    };
+  }
+
+  /**
+   * A mapped place is real; its website tag may not be. The site is checked
+   * like any other, and if it fails the place is kept without it rather than
+   * dropped - and without claiming a link nobody could open.
+   */
+  async #check(candidate: DiscoveredCandidate): Promise<{ candidate: DiscoveredCandidate; websiteVerified: boolean; websiteDropped: boolean }> {
+    if (!candidate.website) return { candidate, websiteVerified: false, websiteDropped: false };
+
+    // The map already proves where it is, so the site need not repeat it.
+    const outcome = await verifyCandidate({ ...candidate, evidence: [] }, this.#verifier, { locations: [] });
+    if (outcome.candidate) {
+      return {
+        candidate: { ...outcome.candidate, evidence: [...(outcome.candidate.evidence ?? []), ...(candidate.evidence ?? [])] },
+        websiteVerified: true,
+        websiteDropped: false,
+      };
+    }
+
+    return { candidate: { ...candidate, website: undefined }, websiteVerified: false, websiteDropped: true };
+  }
+
+  async #geocode(places: string[]): Promise<Geocoded | null> {
+    for (const place of places) {
+      const url = new URL('/search', env.OSM_NOMINATIM_URL);
+      url.searchParams.set('q', place);
+      url.searchParams.set('format', 'jsonv2');
+      url.searchParams.set('limit', '5');
+
+      const response = await this.#get(url.toString(), 'Nominatim');
+      const hits = (await response.json()) as Array<{ osm_type?: string; osm_id?: number; lat?: string; lon?: string; display_name?: string }>;
+      // Prefer a boundary. "Alexandria, Egypt" returns the city as a point
+      // first and the governorate as a relation second; the relation covers the
+      // whole city, a radius around the point does not.
+      const hit = hits.find(item => item.osm_type === 'relation' || item.osm_type === 'way') ?? hits[0];
+      if (!hit || hit.lat === undefined || hit.lon === undefined) continue;
+
+      // Overpass addresses an OSM area by the relation or way id plus a fixed offset.
+      const areaId =
+        hit.osm_type === 'relation' && hit.osm_id ? 3_600_000_000 + hit.osm_id : hit.osm_type === 'way' && hit.osm_id ? 2_400_000_000 + hit.osm_id : null;
+
+      return { label: place, areaId, lat: Number(hit.lat), lon: Number(hit.lon) };
+    }
+    return null;
+  }
+
+  async #overpass(place: Geocoded, filters: Filter[], limit: number): Promise<OsmElement[]> {
+    // A point with no boundary is searched within 15 km of it.
+    const scope = place.areaId ? '(area.a)' : `(around:15000,${place.lat},${place.lon})`;
+    const body = [
+      '[out:json][timeout:90];',
+      place.areaId ? `area(id:${place.areaId})->.a;` : '',
+      '(',
+      // Only places with a contact channel. Filtering on the server keeps the
+      // query light enough for a shared public instance - "every named shop
+      // in a city" is tens of thousands of rows, most of them unreachable.
+      ...filters.map(filter => `  nwr${filter}["name"][~"^(website|contact:website|url|phone|contact:phone|contact:mobile|email|contact:email)$"~"."]${scope};`),
+      ');',
+      `out tags ${Math.min(2000, Math.max(50, limit))};`,
+    ].join('\n');
+
+    let lastError: unknown = null;
+    for (const endpoint of env.OSM_OVERPASS_URL) {
+      try {
+        const response = await this.#get(endpoint, 'Overpass', { method: 'POST', body: new URLSearchParams({ data: body }) });
+        const json = (await response.json()) as { elements?: OsmElement[] };
+        return json.elements ?? [];
+      } catch (error) {
+        lastError = error;
+        log.warn({ endpoint, err: error }, 'Overpass instance failed; trying the next one');
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error('Every Overpass instance failed.');
+  }
+
+  async #get(url: string, service: string, init: RequestInit = {}): Promise<Response> {
+    let response: Response;
+    try {
+      response = await this.#fetch(url, {
+        ...init,
+        // Both services require an identifying agent; anonymous clients are blocked.
+        headers: { 'User-Agent': env.OSM_USER_AGENT, Accept: 'application/json', ...(init.headers ?? {}) },
+        signal: AbortSignal.timeout(env.AI_REQUEST_TIMEOUT_MS),
+      });
+    } catch (error) {
+      const code = (error as { cause?: { code?: string } }).cause?.code;
+      throw new Error(`Could not reach OpenStreetMap ${service}${code ? ` (${code})` : ''}. Check the server's network access.`, { cause: error });
+    }
+
+    if (response.status === 429 || response.status === 504) {
+      throw new Error(`OpenStreetMap ${service} is busy (${response.status}). The public server is shared - retry shortly, or self-host it for regular use.`);
+    }
+    if (!response.ok) throw new Error(`OpenStreetMap ${service} returned ${response.status}.`);
+    return response;
+  }
+}
+
+/** Does a place's tags satisfy one Overpass filter string? Used only to label it. */
+function filterMatches(filter: Filter, tags: Record<string, string>): boolean {
+  const regex = /\["([^"]+)"(?:(=|~)"([^"]+)")?\]/.exec(filter);
+  if (!regex) return false;
+  const [, key, operator, value] = regex;
+  const actual = key ? tags[key] : undefined;
+  if (actual === undefined) return false;
+  if (!operator || !value) return true;
+  return operator === '=' ? actual === value : new RegExp(value).test(actual);
+}

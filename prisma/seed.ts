@@ -217,6 +217,11 @@ async function main(): Promise<void> {
       provider: 'WEB_SEARCH' as const,
       config: { maxResultsPerQuery: 10, maxResultsPerRun: 50, maxSearchCalls: 5 },
     },
+    {
+      name: 'Maps & Business Database',
+      provider: 'MAPS_BUSINESS_DATABASE' as const,
+      config: { maxResultsPerRun: 50 },
+    },
   ];
 
   for (const connector of connectors) {

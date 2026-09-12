@@ -84,7 +84,7 @@ async function main() {
       : { count: 0 };
 
     const disabledConnectors = await tx.sourceConnector.updateMany({
-      where: { provider: { not: 'WEB_SEARCH' }, status: 'ACTIVE' },
+      where: { provider: { notIn: ['WEB_SEARCH', 'MAPS_BUSINESS_DATABASE'] }, status: 'ACTIVE' },
       data: { status: 'INACTIVE' },
     });
     const enabledWebSearch = await tx.sourceConnector.updateMany({
