@@ -139,7 +139,8 @@ export class QwenSearchDriver implements SourceDriver {
     let inputTokens = 0;
     let outputTokens = 0;
     let stoppedEarly: string | null = null;
-    let relaxed = false;
+    // The job's second pass starts wide; a first pass earns it by coming back empty.
+    let relaxed = query.widen === true;
 
     while (verified.length < requested && requestsMade < maxCalls) {
       const batchSize = Math.min(perCall, requested - verified.length);

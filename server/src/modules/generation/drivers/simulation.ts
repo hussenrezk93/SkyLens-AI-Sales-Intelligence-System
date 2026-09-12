@@ -81,7 +81,10 @@ export class SimulationDriver implements SourceDriver {
 
     const candidates: DiscoveredCandidate[] = [];
 
-    for (let index = 0; index < query.limit; index += 1) {
+    // Lets a test reproduce a source that finds fewer companies than asked.
+    const count = typeof config.simulatedMaxResults === 'number' ? Math.min(query.limit, config.simulatedMaxResults) : query.limit;
+
+    for (let index = 0; index < count; index += 1) {
       const r1 = seeded(seed, index);
       const r2 = seeded(seed, index + 1000);
       const r3 = seeded(seed, index + 2000);

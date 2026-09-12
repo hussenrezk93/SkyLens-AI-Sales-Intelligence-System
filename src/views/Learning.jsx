@@ -92,7 +92,7 @@ export default function Learning() {
                 <td className="px-3 py-2 text-slate-600">{insight.confidenceLevel.toLowerCase()}</td>
                 <td className="px-3 py-2">
                   <Badge tone={insight.status === 'ACCEPTED' ? 'green' : insight.status === 'IGNORED' ? 'slate' : 'blue'}>
-                    {insight.status.toLowerCase()}
+                    {insight.acceptedAutomatically ? t('Learned automatically') : insight.status.toLowerCase()}
                   </Badge>
                 </td>
                 <td className="px-3 py-2 text-end">
@@ -117,6 +117,21 @@ function InsightDetail({ insightId, onClose, onChanged }) {
   useEffect(() => {
     api.insight(insightId).then(result => setInsight(result.data)).catch(setError);
   }, [insightId]);
+
+  const revert = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.revertInsight(insightId);
+      const refreshed = await api.insight(insightId);
+      setInsight(refreshed.data);
+      await onChanged();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const decide = async decision => {
     setBusy(true);
@@ -174,9 +189,17 @@ function InsightDetail({ insightId, onClose, onChanged }) {
         )}
 
         {insight.status !== 'NEW' && (
-          <p className="text-sm text-slate-600">
-            {insight.status.toLowerCase()} by {insight.acceptedBy?.name ?? 'an admin'} on {when(insight.decidedAt)}.
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm text-slate-600">
+              {insight.acceptedAutomatically
+                ? `${t('The system learned this by itself and applied it on')} ${when(insight.decidedAt)}.`
+                : `${insight.status.toLowerCase()} by ${insight.acceptedBy?.name ?? 'an admin'} on ${when(insight.decidedAt)}.`}
+            </p>
+            {/* Anything learned automatically has to be undoable, or it is a one-way door. */}
+            {can('learning:decide') && (
+              <Button variant="secondary" disabled={busy} onClick={revert}>{t('Undo')}</Button>
+            )}
+          </div>
         )}
 
         <section>

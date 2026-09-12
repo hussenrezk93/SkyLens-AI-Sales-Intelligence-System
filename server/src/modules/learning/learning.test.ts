@@ -131,7 +131,12 @@ const clearSignals = async () => {
 };
 
 describe('Learning engine', () => {
+  // Most of this suite is the admin-gated flow, which is what the product runs
+  // when LEARNING_AUTO_ACCEPT is off. The one test that turns it on says so.
+  const autoAccept = env.LEARNING_AUTO_ACCEPT;
+
   before(async () => {
+    (env as Record<string, unknown>).LEARNING_AUTO_ACCEPT = false;
     client = await startTestServer(createApp());
     fixture = await seedFixture();
     adminToken = await login(`learn-admin.${fixture.suffix}@learn.test`);
@@ -139,6 +144,7 @@ describe('Learning engine', () => {
   });
 
   after(async () => {
+    (env as Record<string, unknown>).LEARNING_AUTO_ACCEPT = autoAccept;
     await getPrisma().company.deleteMany({
       where: { id: { in: [fixture.companyId, fixture.otherCompanyId] } },
     });
@@ -360,6 +366,43 @@ describe('Learning engine', () => {
 
     assert.equal(after.status, 'ACCEPTED', 'the Admin decision must stand');
     assert.ok(after.signalCount > insight.signalCount, 'but the evidence keeps accumulating');
+  });
+
+  test('with auto-accept on, a confirmed pattern is accepted by the system itself', async () => {
+    // The product owner's choice: learn without an admin approving each rule.
+    // Same evidence bar, marked as the system's decision, still revertible.
+    (env as Record<string, unknown>).LEARNING_AUTO_ACCEPT = true;
+    try {
+      await clearSignals();
+      await emitSignals({ signalType: 'ICP_ADJUSTMENT', subject: 'industry:hospitality', count: 9, confidence: 0.8 });
+      const insight = await getPrisma().learningInsight.findFirstOrThrow({
+        where: { companyId: fixture.companyId, patternKey: { contains: 'industry:hospitality' } },
+      });
+
+      const response = await client.get(api(`/learning/insights/${insight.id}`), bearer(adminToken));
+      assert.equal(response.body.data.status, 'ACCEPTED');
+      assert.equal(response.body.data.acceptedAutomatically, true);
+      assert.equal(response.body.data.acceptedBy, null, 'no person is credited with a decision nobody made');
+
+      const reverted = await client.post(api(`/learning/insights/${insight.id}/revert`), {}, bearer(adminToken));
+      assert.equal(reverted.body.data.status, 'NEW', 'an automatic decision can still be undone');
+    } finally {
+      (env as Record<string, unknown>).LEARNING_AUTO_ACCEPT = false;
+    }
+  });
+
+  test('below the confirmed bar, even auto-accept waits', async () => {
+    (env as Record<string, unknown>).LEARNING_AUTO_ACCEPT = true;
+    try {
+      await clearSignals();
+      await emitSignals({ signalType: 'ICP_ADJUSTMENT', subject: 'industry:education', count: 4, confidence: 0.8 });
+      const insight = await getPrisma().learningInsight.findFirstOrThrow({
+        where: { companyId: fixture.companyId, patternKey: { contains: 'industry:education' } },
+      });
+      assert.equal(insight.status, 'NEW');
+    } finally {
+      (env as Record<string, unknown>).LEARNING_AUTO_ACCEPT = false;
+    }
   });
 
   // --- Applying accepted rules (FR-DD-01, BRD 7.13) -----------------------

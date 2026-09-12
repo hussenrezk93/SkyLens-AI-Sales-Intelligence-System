@@ -153,6 +153,20 @@ export function filtersForCampaign(query: Pick<DiscoveryQuery, 'industries' | 'g
   return { filters, labels };
 }
 
+/** The second pass: the goal's categories and the industries together. */
+export function widenedFilters(query: Pick<DiscoveryQuery, 'industries' | 'goal'>): { filters: Filter[]; labels: Map<Filter, string> } {
+  const first = filtersForCampaign(query);
+  const broad = filtersFor(query.industries);
+  const filters = [...first.filters];
+  const labels = new Map(first.labels);
+  for (const filter of broad.filters) {
+    if (labels.has(filter)) continue;
+    labels.set(filter, broad.labels.get(filter) ?? query.industries[0] ?? 'Business');
+    filters.push(filter);
+  }
+  return { filters, labels };
+}
+
 /**
  * The cities a country-wide campaign is searched in.
  *
@@ -250,7 +264,7 @@ export class OsmPlacesDriver implements SourceDriver {
       );
     }
 
-    const { filters, labels } = filtersForCampaign(query);
+    const { filters, labels } = query.widen ? widenedFilters(query) : filtersForCampaign(query);
 
     // City by city, until there is enough to choose from.
     const elements: Array<OsmElement & { place: string }> = [];

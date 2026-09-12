@@ -203,77 +203,98 @@ export async function runJob(options: StartJobOptions): Promise<void> {
     let successfulSources = 0;
     const sourceErrors: string[] = [];
 
-    for (const source of activeSources) {
-      if (token.cancelled) break;
+    // Self-correcting: a run that comes up short widens its own search once
+    // rather than waiting for someone to edit the campaign. Only the search
+    // widens - the goal's categories plus the industries, and no size
+    // preference - never the place: an Alexandria campaign stays in Alexandria.
+    let widened = false;
+    for (let pass = 1; pass <= 2; pass += 1) {
+      if (pass === 2) {
+        const found = mergeByCanonicalKey(discovered).length;
+        if (found >= remaining || token.cancelled || !env.DISCOVERY_AUTO_WIDEN || successfulSources === 0) break;
 
-      const { connector } = source;
-      const run = await prisma.sourceRun.create({
-        data: {
-          jobId,
-          connectorId: connector.id,
-          stage: 'DISCOVERY',
-          requestPayload: asJson({ provider: connector.provider }),
-        },
-        select: { id: true },
-      });
+        widened = true;
+        query.widen = true;
+        query.memory = {
+          ...(query.memory ?? { known: [], rejected: [], good: [], wrongFit: [] }),
+          known: [...(query.memory?.known ?? []), ...discovered.map(candidate => candidate.companyName)],
+        };
+        query.limit = Math.ceil(((remaining - found) * OVERFETCH) / Math.max(1, activeSources.length));
+        jobLog.info({ found, remaining }, 'Came up short; widening the search once');
+      }
 
-      const runStartedAt = Date.now();
+      for (const source of activeSources) {
+        if (token.cancelled) break;
 
-      try {
-        const driver = driverFor(connector.provider);
-        simulated = simulated || driver.simulated;
-
-        const result = await driver.discover(query, asJsonObject(connector.config));
-        successfulSources += 1;
-        searchCalls += result.searchCalls;
-
-        // BR-15 - discovery is the most expensive stage of a job, and a driver
-        // that calls a model itself bypasses runAi. Record it the same way, or
-        // the budget cap never sees it.
-        if (result.usage || result.searchCalls > 0) {
-          await recordExternalUsage(
-            { companyId, campaignId, jobId },
-            {
-              operation: 'DISCOVERY',
-              provider: result.usage?.provider ?? connector.provider.toLowerCase(),
-              model: result.usage?.model ?? 'search',
-              inputTokens: result.usage?.inputTokens ?? 0,
-              outputTokens: result.usage?.outputTokens ?? 0,
-              searchCalls: result.searchCalls,
-              durationMs: result.usage?.durationMs ?? Date.now() - runStartedAt,
-            },
-          );
-        }
-        discovered.push(...result.candidates.map(candidate => ({ ...candidate, connectorId: connector.id })));
-
-        await prisma.sourceRun.update({
-          where: { id: run.id },
+        const { connector } = source;
+        const run = await prisma.sourceRun.create({
           data: {
-            status: 'SUCCEEDED',
-            resultCount: result.candidates.length,
-            requestPayload: asJson(result.requestPayload),
-            completedAt: new Date(),
-            durationMs: Date.now() - runStartedAt,
+            jobId,
+            connectorId: connector.id,
+            stage: 'DISCOVERY',
+            requestPayload: asJson({ provider: connector.provider }),
           },
+          select: { id: true },
         });
-      } catch (error) {
-        // FR-DD-06 and BRD 10: a failed source is recorded and the run
-        // continues with what is left. It is never papered over with invented
-        // results, and it never kills the whole job.
-        const message = error instanceof Error ? error.message : String(error);
-        sourceErrors.push(`${connector.provider}: ${message}`);
-        jobLog.warn({ connectorId: connector.id, err: error }, 'Source failed; continuing with the others');
 
-        await Promise.all([
-          prisma.sourceRun.update({
+        const runStartedAt = Date.now();
+
+        try {
+          const driver = driverFor(connector.provider);
+          simulated = simulated || driver.simulated;
+
+          const result = await driver.discover(query, asJsonObject(connector.config));
+          successfulSources += 1;
+          searchCalls += result.searchCalls;
+
+          // BR-15 - discovery is the most expensive stage of a job, and a driver
+          // that calls a model itself bypasses runAi. Record it the same way, or
+          // the budget cap never sees it.
+          if (result.usage || result.searchCalls > 0) {
+            await recordExternalUsage(
+              { companyId, campaignId, jobId },
+              {
+                operation: 'DISCOVERY',
+                provider: result.usage?.provider ?? connector.provider.toLowerCase(),
+                model: result.usage?.model ?? 'search',
+                inputTokens: result.usage?.inputTokens ?? 0,
+                outputTokens: result.usage?.outputTokens ?? 0,
+                searchCalls: result.searchCalls,
+                durationMs: result.usage?.durationMs ?? Date.now() - runStartedAt,
+              },
+            );
+          }
+          discovered.push(...result.candidates.map(candidate => ({ ...candidate, connectorId: connector.id })));
+
+          await prisma.sourceRun.update({
             where: { id: run.id },
-            data: { status: 'FAILED', errorMessage: message, completedAt: new Date(), durationMs: Date.now() - runStartedAt },
-          }),
-          prisma.sourceConnector.update({
-            where: { id: connector.id },
-            data: { lastErrorAt: new Date(), lastErrorMessage: message.slice(0, 1000) },
-          }),
-        ]);
+            data: {
+              status: 'SUCCEEDED',
+              resultCount: result.candidates.length,
+              requestPayload: asJson(result.requestPayload),
+              completedAt: new Date(),
+              durationMs: Date.now() - runStartedAt,
+            },
+          });
+        } catch (error) {
+          // FR-DD-06 and BRD 10: a failed source is recorded and the run
+          // continues with what is left. It is never papered over with invented
+          // results, and it never kills the whole job.
+          const message = error instanceof Error ? error.message : String(error);
+          sourceErrors.push(`${connector.provider}: ${message}`);
+          jobLog.warn({ connectorId: connector.id, err: error }, 'Source failed; continuing with the others');
+
+          await Promise.all([
+            prisma.sourceRun.update({
+              where: { id: run.id },
+              data: { status: 'FAILED', errorMessage: message, completedAt: new Date(), durationMs: Date.now() - runStartedAt },
+            }),
+            prisma.sourceConnector.update({
+              where: { id: connector.id },
+              data: { lastErrorAt: new Date(), lastErrorMessage: message.slice(0, 1000) },
+            }),
+          ]);
+        }
       }
     }
 
@@ -306,7 +327,7 @@ export async function runJob(options: StartJobOptions): Promise<void> {
         stage: 'ENRICHMENT',
         discoveredLeads: merged.length,
         isSimulated: simulated,
-        stageProgress: asJson({ discovered: merged.length, searchCalls, sources: activeSources.length }),
+        stageProgress: asJson({ discovered: merged.length, searchCalls, sources: activeSources.length, widened }),
       },
     });
 

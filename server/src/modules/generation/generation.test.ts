@@ -278,6 +278,41 @@ describe('Lead generation pipeline', () => {
     await waitForJob(response.body.data.id);
   });
 
+  test('widens its own search once, without anyone editing the campaign', async () => {
+    const prisma = getPrisma();
+    const scarce = await prisma.sourceConnector.create({
+      data: {
+        companyId: fixture.companyId,
+        name: `Scarce Search ${Math.random().toString(36).slice(2, 7)}`,
+        provider: 'WEB_SEARCH',
+        config: { simulatedLatencyMs: 0, simulatedMaxResults: 2 },
+      },
+    });
+
+    const created = await client.post(
+      api('/campaigns'),
+      {
+        name: `Short ${Math.random().toString(36).slice(2, 7)}`,
+        serviceId: fixture.serviceId,
+        targetFilters: { industries: ['Manufacturing'], locations: ['Egypt'] },
+        qualityMode: 'BALANCED',
+        requestedLeads: 6,
+        connectorIds: [scarce.id],
+      },
+      bearer(adminToken),
+    );
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+
+    const start = await client.post(api(`/campaigns/${created.body.data.id}/generate`), {}, bearer(adminToken));
+    const job = await waitForJob(start.body.data.id);
+
+    const runs = await prisma.sourceRun.count({ where: { jobId: job.id } });
+    const stored = await prisma.generationJob.findUniqueOrThrow({ where: { id: job.id }, select: { stageProgress: true } });
+
+    assert.equal(runs, 2, 'a second, wider pass ran');
+    assert.equal((stored.stageProgress as Record<string, unknown>).widened, true);
+  });
+
   test('when every source fails, the job fails loudly and invents nothing (BR-05)', async () => {
     // What a Gemini key without billing produces today: grounded search answers
     // 429, and it is the only discovery source. The job must end FAILED with a

@@ -129,6 +129,20 @@ const schema = z.object({
   ESTIMATION_DEFAULTS_JSON: optionalText,
 
   // --- Learning (BRD 7.13; BRD 16 leaves the numbers to design) ------------
+  /**
+   * The product owner's call, against BR-11's default: a pattern that reaches
+   * Confirmed Insight - 8 signals at 0.7 confidence by default - is accepted
+   * automatically instead of waiting for an admin. It is marked as the system's
+   * decision and can be reverted from the Learning screen. Set false to restore
+   * the admin gate.
+   */
+  LEARNING_AUTO_ACCEPT: booleanish.default(true),
+  /**
+   * A run that finds fewer companies than it needs widens its own search once -
+   * the goal's categories plus the campaign industries, no size preference -
+   * instead of waiting for someone to edit the campaign. The place never widens.
+   */
+  DISCOVERY_AUTO_WIDEN: booleanish.default(true),
   /** JSON map of pattern stage to { minSignals, minConfidence }. */
   LEARNING_THRESHOLDS_JSON: optionalText,
 });

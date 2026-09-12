@@ -177,10 +177,32 @@ export async function aggregateCluster(
       proposedRule: summary?.proposedRule ? asJson(summary.proposedRule) : Prisma.DbNull,
       status: 'NEW',
     },
-    select: { id: true },
+    select: { id: true, proposedRule: true },
   });
 
   await linkSignals(companyId, signals.map(signal => signal.id), insight.id);
+
+  // The product owner chose a system that learns without being asked each time
+  // (LEARNING_AUTO_ACCEPT). A pattern that reaches Confirmed Insight - the same
+  // evidence bar an admin was held to - is accepted here, marked as the
+  // system's decision, and stays revertible from the Learning screen.
+  if (env.LEARNING_AUTO_ACCEPT && stage === ACCEPTABLE_STAGE && insight.proposedRule && typeof insight.proposedRule === 'object') {
+    await prisma.learningInsight.update({
+      where: { id: insight.id },
+      data: {
+        status: 'ACCEPTED',
+        acceptedByUserId: null,
+        decidedAt: new Date(),
+        proposedRule: asJson({
+          ...(insight.proposedRule as Record<string, unknown>),
+          acceptedBy: 'system',
+          acceptedNote: `Accepted automatically after ${signals.length} signals at ${averageConfidence.toFixed(2)} average confidence.`,
+        }),
+      },
+    });
+    log.info({ companyId, patternKey, signals: signals.length }, 'Pattern confirmed; accepted automatically');
+    return { patternKey, stage, signalCount: signals.length };
+  }
 
   if (stageChanged) {
     log.info(
@@ -296,6 +318,12 @@ function presentInsight<
 >(insight: T) {
   return {
     ...insight,
+    /** True when the system accepted this itself (LEARNING_AUTO_ACCEPT), not an admin. */
+    acceptedAutomatically:
+      insight.status === 'ACCEPTED' &&
+      typeof insight.proposedRule === 'object' &&
+      insight.proposedRule !== null &&
+      (insight.proposedRule as Record<string, unknown>).acceptedBy === 'system',
     /** BR-11 — the UI should only offer Accept where it is actually allowed. */
     canAccept: insight.status === 'NEW' && insight.stage === ACCEPTABLE_STAGE && insight.proposedRule !== null,
     canIgnore: insight.status === 'NEW',

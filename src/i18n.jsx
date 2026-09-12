@@ -349,6 +349,10 @@ const AR = {
   'Verification Quality': 'جودة التحقق',
   'Information Freshness': 'حداثة المعلومات',
 
+  'Learned automatically': 'تعلّمه النظام تلقائيًا',
+  'The system learned this by itself and applied it on': 'النظام تعلّم هذا بنفسه وطبّقه في',
+  Undo: 'تراجع',
+
   // --- Draft ---------------------------------------------------------------
   'Unsaved changes restored from this browser.': 'تم استرجاع تعديلات غير محفوظة من هذا المتصفح.',
   'Discard draft': 'تجاهل المسودة',

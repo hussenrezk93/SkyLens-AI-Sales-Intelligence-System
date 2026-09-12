@@ -209,6 +209,7 @@ export const api = {
   insights: params => request(`/learning/insights${qs(params)}`),
   insight: id => request(`/learning/insights/${id}`),
   decideInsight: (id, body) => request(`/learning/insights/${id}/decision`, { method: 'POST', body }),
+  revertInsight: id => request(`/learning/insights/${id}/revert`, { method: 'POST', body: {} }),
 
   dashboard: params => request(`/dashboard${qs(params)}`),
   accuracy: params => request(`/dashboard/accuracy${qs(params)}`),

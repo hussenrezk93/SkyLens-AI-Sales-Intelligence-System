@@ -32,6 +32,8 @@ export interface DiscoveryQuery {
    * the food manufacturers a bare "food" search returns.
    */
   goal?: string | null;
+  /** Second, wider pass after a run came up short (DISCOVERY_AUTO_WIDEN). */
+  widen?: boolean;
   /** What earlier runs and the sales team taught (see discovery-memory.ts). */
   memory?: import('../discovery-memory.js').DiscoveryMemory;
   /** How many candidates this call should try to return. */
