@@ -101,6 +101,7 @@ export async function runJob(options: StartJobOptions): Promise<void> {
         qualityMode: true,
         requestedLeads: true,
         targetFilters: true,
+        goal: true,
         serviceId: true,
         service: { select: { name: true, problemSolved: true } },
         sources: {
@@ -170,10 +171,17 @@ export async function runJob(options: StartJobOptions): Promise<void> {
       serviceProblem: campaign.service.problemSolved,
       // FR-DD-01 — the brain contributes to the search strategy.
       brainTerms: asStringList(searchContext.primaryTerms),
-      limit: Math.ceil((remaining * OVERFETCH) / Math.max(1, campaign.sources.length)),
+      goal: campaign.goal,
+      limit: 0,
     };
 
     const activeSources = campaign.sources.filter(source => source.connector.status === 'ACTIVE');
+
+    // Each source's share of the target, divided among the sources that will
+    // actually run. Dividing by every source on the campaign - disabled ones
+    // included - left a campaign with one live source out of five asking it for
+    // a fifth of what it needed.
+    query.limit = Math.ceil((remaining * OVERFETCH) / Math.max(1, activeSources.length));
 
     if (activeSources.length === 0) {
       await fail(jobId, 'No active source connectors are attached to this campaign');

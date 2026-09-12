@@ -62,6 +62,15 @@ const GEMINI_RATES: Record<string, ModelRate> = {
 };
 
 /**
+ * Qwen list prices, Alibaba Cloud Model Studio, International (Singapore)
+ * deployment, verified 2026-09-12. Other regions price differently - override
+ * with AI_PRICING_JSON when the key belongs to one.
+ */
+const QWEN_RATES: Record<string, ModelRate> = {
+  'qwen3.8-flash': { input: 0.15, output: 0.47 },
+};
+
+/**
  * OpenAI rates are deliberately empty.
  *
  * They are not published in any source this code can verify, and a guessed rate
@@ -102,6 +111,7 @@ const RATES: Record<string, ModelRate> = {
   ...OPENAI_RATES,
   ...ANTHROPIC_RATES,
   ...GEMINI_RATES,
+  ...QWEN_RATES,
   ...loadOverrides(),
 };
 

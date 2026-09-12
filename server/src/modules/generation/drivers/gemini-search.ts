@@ -324,6 +324,7 @@ export class GeminiSearchDriver implements SourceDriver {
       // domain de-duplication then discards - paid calls that add nothing.
       alreadyFound.length ? `Already found, do not return these again: ${alreadyFound.join(', ')}.` : '',
       `Service being sold: ${query.serviceName}.`,
+      query.goal?.trim() ? `What the seller is looking for, in their words - follow this closely: ${query.goal.trim()}` : '',
       query.serviceProblem ? `Problem solved: ${query.serviceProblem}.` : '',
       query.industries.length ? `Industries: ${query.industries.join(', ')}.` : '',
       query.locations.length ? `Locations: ${query.locations.join(', ')}.` : '',

@@ -1,4 +1,5 @@
 import { env, isProduction } from './env.js';
+import { discoveryEngine } from '../modules/generation/drivers/registry.js';
 import { logger } from '../core/logger.js';
 
 /**
@@ -47,11 +48,20 @@ function collect(): ReadinessProblem[] {
     problems.push({ setting: 'GEMINI_API_KEY', problem: 'AI_PROVIDER is gemini but no key is set.', fix: 'Create a key at https://aistudio.google.com/apikey and set GEMINI_API_KEY.' });
   }
 
-  if (env.AI_PROVIDER !== 'gemini' && !env.GEMINI_API_KEY) {
+  // The discovery engine needs its own key, whatever AI_PROVIDER is.
+  if (discoveryEngine() === 'gemini' && !env.GEMINI_API_KEY) {
     problems.push({
       setting: 'GEMINI_API_KEY',
-      problem: 'The live WEB_SEARCH discovery source uses Gemini Google Search, but no key is set.',
-      fix: 'Create a key at https://aistudio.google.com/apikey and set GEMINI_API_KEY.',
+      problem: 'Discovery uses Gemini with Google Search, but no key is set.',
+      fix: 'Set GEMINI_API_KEY (grounded search needs billing on the key), or set QWEN_API_KEY to discover with Qwen.',
+    });
+  }
+
+  if (discoveryEngine() === 'qwen' && !env.QWEN_API_KEY) {
+    problems.push({
+      setting: 'QWEN_API_KEY',
+      problem: 'DISCOVERY_PROVIDER is qwen, but no Qwen key is set.',
+      fix: 'Create a key in Alibaba Cloud Model Studio and set QWEN_API_KEY, with QWEN_BASE_URL for its region.',
     });
   }
 

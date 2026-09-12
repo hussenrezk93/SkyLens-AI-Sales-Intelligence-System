@@ -80,6 +80,27 @@ const schema = z.object({
   ANTHROPIC_API_KEY: optionalText,
   /** Google AI Studio key. Starts with `AIza`. */
   GEMINI_API_KEY: optionalText,
+  /** Alibaba Cloud Model Studio workspace key (starts with `sk-ws-`). Region-bound. */
+  QWEN_API_KEY: optionalText,
+  /** Must match the region the key was created in; a mismatch answers 401. */
+  QWEN_BASE_URL: z
+    .string()
+    .url()
+    .transform(value => value.replace(/\/+$/, ''))
+    .default('https://dashscope-intl.aliyuncs.com'),
+  /** A model that supports web search in the key's region. */
+  QWEN_SEARCH_MODEL: z.string().trim().min(1).default('qwen3.8-flash'),
+
+  // --- Discovery -----------------------------------------------------------
+  /**
+   * Which engine answers the WEB_SEARCH connector. Unset means Qwen when a
+   * Qwen key is configured, otherwise Gemini: grounded Gemini search is not
+   * available on a free Google key, and a key the operator did configure is
+   * the better guess at what they mean to use.
+   */
+  // Blank means unset, like every optional here - a bare `DISCOVERY_PROVIDER=`
+  // line must not stop the server starting.
+  DISCOVERY_PROVIDER: optionalText.pipe(z.enum(['qwen', 'gemini']).optional()),
 
   // --- Estimation (BRD 7.3: the default average cost must be adjustable) ---
   /** JSON map of quality mode to { costPerLead, secondsPerLead }. */

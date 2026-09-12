@@ -1,0 +1,426 @@
+import { lookup as dnsLookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
+import type { DiscoveredCandidate } from '../drivers/types.js';
+
+/**
+ * Verifies a model's claims by fetching the pages it cites.
+ *
+ * A language model with web search switched on still answers partly from
+ * memory, and when it does it writes plausible URLs it never visited. Live
+ * runs against Qwen's search showed exactly that: most calls returned no search
+ * sources at all, yet the JSON answer carried confident websites - one of them
+ * a misspelled domain for a real restaurant. Trusting the model's citations
+ * would put invented pages behind FR-VF-06's "verified" label.
+ *
+ * So the model only proposes. This module checks: every website and every
+ * evidence URL is fetched, and a claim survives only if its page loads and
+ * names the company. That makes verification independent of the model and of
+ * whichever provider found the candidate.
+ *
+ * Fetching arbitrary model-supplied URLs from a server is a request-forgery
+ * risk, so the hostname is resolved first and refused if any address it maps
+ * to is private, loopback, link-local or otherwise not the public internet -
+ * and every redirect hop is checked again, since a public page can redirect
+ * inward.
+ */
+
+export interface VerifierDeps {
+  fetchImpl?: typeof fetch;
+  lookup?: (hostname: string) => Promise<Array<{ address: string }>>;
+  timeoutMs?: number;
+  maxBytes?: number;
+  maxRedirects?: number;
+}
+
+export type PageResult =
+  | { ok: true; status: number; finalUrl: string; text: string }
+  | { ok: false; reason: string };
+
+const USER_AGENT = 'SkyLensLeadVerifier/1.0 (+company verification; respects robots)';
+
+// --- Addresses that are not the public internet -------------------------------
+
+/**
+ * Reserved IPv4 space, range by range.
+ *
+ * Exact on purpose: the first version refused all of 192.0.x.x, when only
+ * 192.0.0.0/24 and 192.0.2.0/24 are reserved. 192.0.64.0/18 is WordPress.com's
+ * public hosting, so every site on it - a large share of small-business
+ * websites - failed verification as "not public".
+ */
+function ipv4Private(ip: string): boolean {
+  const [a = 0, b = 0, c = 0] = ip.split('.').map(Number);
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 192 && b === 0 && (c === 0 || c === 2)) ||
+    (a === 198 && (b === 18 || b === 19)) ||
+    (a === 198 && b === 51 && c === 100) ||
+    (a === 203 && b === 0 && c === 113) ||
+    a >= 224
+  );
+}
+
+/** True for any address a server must not be tricked into calling. */
+export function isPrivateAddress(ip: string): boolean {
+  const version = isIP(ip);
+  if (version === 4) return ipv4Private(ip);
+  if (version !== 6) return true;
+
+  const lower = ip.toLowerCase();
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(lower);
+  if (mapped?.[1]) return ipv4Private(mapped[1]);
+
+  return (
+    lower === '::' ||
+    lower === '::1' ||
+    lower.startsWith('fc') ||
+    lower.startsWith('fd') ||
+    lower.startsWith('fe8') ||
+    lower.startsWith('fe9') ||
+    lower.startsWith('fea') ||
+    lower.startsWith('feb') ||
+    lower.startsWith('ff')
+  );
+}
+
+/**
+ * Null when the host is safe to call, otherwise why not.
+ *
+ * "Does not exist" and "not public" are kept apart because they mean opposite
+ * things in the audit trail: the first is a domain the model made up, the
+ * second a real address this server must not be steered at.
+ */
+async function hostProblem(hostname: string, deps: VerifierDeps): Promise<string | null> {
+  if (isIP(hostname)) return isPrivateAddress(hostname) ? 'host is not public' : null;
+
+  const resolve = deps.lookup ?? (async (host: string) => dnsLookup(host, { all: true }));
+  let addresses: Array<{ address: string }>;
+  try {
+    addresses = await resolve(hostname);
+  } catch {
+    return 'domain does not exist';
+  }
+
+  if (addresses.length === 0) return 'domain does not exist';
+  return addresses.every(item => !isPrivateAddress(item.address)) ? null : 'host is not public';
+}
+
+// --- Fetching -----------------------------------------------------------------
+
+/** Plain text of an HTML page, lower-cased, for name matching. */
+export function pageText(html: string): string {
+  return html
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
+/**
+ * Fetches a public page, following redirects by hand so each hop is vetted.
+ * Reads at most `maxBytes`; a company's name is on its first screen, not in
+ * the tenth megabyte.
+ */
+export async function fetchPage(rawUrl: string, deps: VerifierDeps = {}): Promise<PageResult> {
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const timeoutMs = deps.timeoutMs ?? 8000;
+  const maxBytes = deps.maxBytes ?? 400_000;
+  const maxRedirects = deps.maxRedirects ?? 3;
+
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return { ok: false, reason: 'not a URL' };
+  }
+
+  for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return { ok: false, reason: 'not http(s)' };
+    const problem = await hostProblem(url.hostname, deps);
+    if (problem) return { ok: false, reason: problem };
+
+    let response: Response;
+    try {
+      response = await fetchImpl(url, {
+        redirect: 'manual',
+        signal: AbortSignal.timeout(timeoutMs),
+        headers: { 'User-Agent': USER_AGENT, Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.5' },
+      });
+    } catch (error) {
+      // An expired or mismatched certificate is common on small businesses'
+      // sites - a famous Cairo restaurant's included - and says nothing about
+      // whether the business exists. Retry the same page over plain HTTP once;
+      // the content check that follows still has to pass. Certificate checking
+      // is never switched off.
+      const code = (error as { cause?: { code?: string } }).cause?.code ?? '';
+      if (url.protocol === 'https:' && /CERT|SSL|TLS|SELF_SIGNED|UNABLE_TO_VERIFY/i.test(code)) {
+        url = new URL(url.toString().replace(/^https:/, 'http:'));
+        continue;
+      }
+      return { ok: false, reason: code ? `fetch failed (${code})` : error instanceof Error ? error.message : 'fetch failed' };
+    }
+
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get('location');
+      if (!location) return { ok: false, reason: `redirect ${response.status} without a location` };
+      url = new URL(location, url);
+      continue;
+    }
+
+    if (response.status < 200 || response.status >= 300) return { ok: false, reason: `HTTP ${response.status}` };
+
+    const body = await readCapped(response, maxBytes);
+    return { ok: true, status: response.status, finalUrl: url.toString(), text: pageText(body) };
+  }
+
+  return { ok: false, reason: 'too many redirects' };
+}
+
+async function readCapped(response: Response, maxBytes: number): Promise<string> {
+  const reader = response.body?.getReader();
+  if (!reader) return '';
+
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  while (size < maxBytes) {
+    const { done, value } = await reader.read();
+    if (done || !value) break;
+    chunks.push(value);
+    size += value.byteLength;
+  }
+  await reader.cancel().catch(() => undefined);
+
+  return new TextDecoder('utf-8', { fatal: false }).decode(Buffer.concat(chunks).subarray(0, maxBytes));
+}
+
+// --- Does the page name the company? ------------------------------------------
+
+/** Words that appear in company names but say nothing about which company. */
+const GENERIC = new Set([
+  'the', 'and', 'of', 'for', 'el', 'al', 'co', 'company', 'companies', 'group', 'holding', 'holdings',
+  'ltd', 'llc', 'inc', 'corp', 'sa', 'sae', 'restaurant', 'restaurants', 'cafe', 'kitchen', 'foods', 'food',
+  'egypt', 'egyptian', 'cairo', 'giza', 'alexandria', 'international', 'services', 'solutions', 'trading',
+  'شركة', 'مجموعة', 'مطعم', 'مطاعم', 'مصر', 'القاهرة', 'ال', 'و',
+]);
+
+/** Folds case, Latin accents and the Arabic letter variants people use interchangeably. */
+function normalise(text: string): string {
+  return text
+    .toLowerCase()
+    .normalize('NFKD')
+    // Latin combining accents, then Arabic diacritics (harakat, tanween, dagger alef).
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[ً-ٰٟ]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    // The same Arabic name reaches English in several spellings; fold the
+    // common ones so "Abou El Sid" and "Abu El Sid" are one name.
+    .replace(/\b(abou|abo)\b/g, 'abu')
+    .replace(/\b(mohammed|muhammad|mohammad|mohamad)\b/g, 'mohamed')
+    .replace(/\bahmad\b/g, 'ahmed')
+    .replace(/\b(el|al)-/g, '$1 ');
+}
+
+const tokensOf = (name: string): string[] =>
+  normalise(name)
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(token => token.length >= 3 && !GENERIC.has(token));
+
+/**
+ * True when a page plausibly names the company.
+ *
+ * Either the full name appears, or every distinctive word of it does - in the
+ * page or in its host. Names of four or more distinctive words need three
+ * quarters. Spelling variants are folded first (Abou/Abu), which is what the
+ * earlier "half the words" rule was really working around - and that rule let
+ * "Bebe's Bakery" pass on bebeshop.com, a different business, because "bebe"
+ * alone was half the name.
+ */
+export function mentionsCompany(text: string, name: string, hostname = ''): boolean {
+  const haystack = normalise(text);
+  const fullName = normalise(name).replace(/\s+/g, ' ').trim();
+  if (fullName.length >= 3 && haystack.includes(fullName)) return true;
+
+  const tokens = tokensOf(name);
+  if (tokens.length === 0) return false;
+
+  const host = normalise(hostname).replace(/[^\p{L}\p{N}]/gu, '');
+  const found = tokens.filter(token => haystack.includes(token) || (host.length > 0 && host.includes(token)));
+  return tokens.length <= 3 ? found.length === tokens.length : found.length >= Math.ceil(tokens.length * 0.75);
+}
+
+// --- A candidate, checked -----------------------------------------------------
+
+export interface VerificationOutcome {
+  candidate: DiscoveredCandidate | null;
+  reason?: string;
+}
+
+/**
+ * Keeps a candidate only if its website is real and its claims check out.
+ *
+ * The website must load and belong to this company - its host carrying a
+ * distinctive word of the name, or its page naming the company. A verified
+ * website is itself evidence, since the page was actually retrieved. Every
+ * other evidence URL must load and name the company; ones that do not are
+ * dropped, and a candidate needs at least one verified claim to survive.
+ */
+/**
+ * Platforms whose pages are not a company's own website.
+ *
+ * Two reasons to refuse them as the website. They prove nothing about
+ * ownership - anyone can make a page. And leads are de-duplicated by website
+ * domain, so two restaurants that both listed a Facebook page would be merged
+ * into one lead. A live run did return a Facebook page as a "website".
+ */
+const PLATFORMS = [
+  'facebook.com', 'fb.com', 'instagram.com', 'linkedin.com', 'twitter.com', 'x.com', 'tiktok.com',
+  'youtube.com', 'whatsapp.com', 'wa.me', 'linktr.ee', 'google.com', 'goo.gl', 'maps.app.goo.gl',
+  'tripadvisor.com', 'yelp.com', 'foursquare.com', 'zomato.com', 'talabat.com', 'elmenus.com',
+  'wikipedia.org', 'crunchbase.com', 'yellowpages.com.eg', 'bing.com',
+];
+
+export const isPlatformHost = (hostname: string): boolean => {
+  const host = hostname.toLowerCase().replace(/^www\./, '');
+  return PLATFORMS.some(platform => host === platform || host.endsWith(`.${platform}`));
+};
+
+/** The registrable part of a host, good enough to tell two sites apart. */
+function siteOf(hostname: string): string {
+  const parts = hostname.toLowerCase().replace(/^www\./, '').split('.');
+  // Two-level public suffixes such as com.eg or co.uk keep three labels.
+  const twoLevel = parts.length >= 3 && /^(com|co|org|net|gov|edu|ac)$/.test(parts[parts.length - 2] ?? '');
+  return parts.slice(twoLevel ? -3 : -2).join('.');
+}
+
+/**
+ * How each target market is written on a real business's own page.
+ *
+ * A campaign location is free text ("Egypt"), while a Cairo restaurant's site
+ * may say only "القاهرة", or only list a +20 phone number. Anything not listed
+ * here is matched as typed.
+ */
+const LOCATION_SIGNS: Record<string, string[]> = {
+  egypt: ['egypt', 'مصر', 'cairo', 'القاهره', 'giza', 'الجيزه', 'alexandria', 'الاسكندريه', '+20', 'maadi', 'zamalek', 'heliopolis', 'new cairo', 'sheikh zayed', '6th of october'],
+  cairo: ['cairo', 'القاهره', 'maadi', 'zamalek', 'heliopolis', 'new cairo', 'nasr city'],
+  'saudi arabia': ['saudi', 'السعوديه', 'riyadh', 'الرياض', 'jeddah', 'جده', '+966'],
+  'united arab emirates': ['uae', 'emirates', 'الامارات', 'dubai', 'دبي', 'abu dhabi', 'ابوظبي', '+971'],
+  uae: ['uae', 'emirates', 'الامارات', 'dubai', 'دبي', 'abu dhabi', '+971'],
+};
+
+/** True when the page shows any sign of one of the target locations. */
+export function mentionsLocation(text: string, locations: string[]): boolean {
+  const haystack = normalise(text);
+  return locations.some(location => {
+    const key = normalise(location).trim();
+    const signs = LOCATION_SIGNS[key] ?? [key];
+    return signs.some(sign => haystack.includes(normalise(sign)));
+  });
+}
+
+/**
+ * Parking and resale services. A lapsed domain redirected to one of these
+ * still "names the company" - the sale page repeats the domain - which is how
+ * a live run accepted a restaurant whose website was a for-sale listing.
+ */
+const PARKING = ['hugedomains.com', 'sedo.com', 'dan.com', 'afternic.com', 'bodis.com', 'parkingcrew.net', 'above.com', 'buydomains.com', 'domainmarket.com', 'undeveloped.com', 'godaddy.com', 'namecheap.com'];
+const FOR_SALE = /this domain (?:name )?(?:is|may be) for sale|buy this domain|domain is parked/i;
+
+export interface VerifyOptions {
+  /** The campaign's target locations; a site showing none of them is not a match. */
+  locations?: string[];
+}
+
+export async function verifyCandidate(
+  candidate: DiscoveredCandidate,
+  deps: VerifierDeps = {},
+  options: VerifyOptions = {},
+): Promise<VerificationOutcome> {
+  if (!candidate.website) return { candidate: null, reason: 'no website' };
+
+  try {
+    if (isPlatformHost(new URL(candidate.website).hostname)) {
+      return { candidate: null, reason: 'only a social media or directory page, no official website' };
+    }
+  } catch {
+    return { candidate: null, reason: 'website is not a URL' };
+  }
+
+  const site = await fetchPage(candidate.website, deps);
+  if (!site.ok) return { candidate: null, reason: `website did not load (${site.reason})` };
+
+  const siteHost = new URL(site.finalUrl).hostname;
+  if (isPlatformHost(siteHost)) {
+    return { candidate: null, reason: 'only a social media or directory page, no official website' };
+  }
+
+  if (PARKING.some(parking => siteOf(siteHost) === parking) || FOR_SALE.test(site.text)) {
+    return { candidate: null, reason: 'website is a parked or for-sale domain' };
+  }
+
+  // A redirect that leaves the claimed site must land somewhere carrying the
+  // name. Page text alone is not enough there: a sale listing or a directory
+  // repeats the name it was reached by.
+  const leftSite = siteOf(siteHost) !== siteOf(new URL(candidate.website).hostname);
+  const nameOnHost = mentionsCompany('', candidate.companyName, siteHost);
+  if (leftSite && !nameOnHost) {
+    return { candidate: null, reason: 'website redirects to a different business' };
+  }
+
+  if (!mentionsCompany(site.text, candidate.companyName, siteHost)) {
+    return { candidate: null, reason: 'website does not belong to this company' };
+  }
+
+  // A live run returned pier39.com for a "Pier 39" restaurant in Egypt: the
+  // name matched, the site loaded, and it was a San Francisco attraction. For
+  // a campaign aimed at a place, the business's own site has to show it.
+  const locations = (options.locations ?? []).filter(location => location.trim().length > 0);
+  if (locations.length > 0 && !mentionsLocation(site.text, locations)) {
+    return { candidate: null, reason: 'website does not mention the target location' };
+  }
+
+  const verified: NonNullable<DiscoveredCandidate['evidence']> = [
+    {
+      claim: `Official website: ${siteHost}`,
+      sourceName: siteHost,
+      sourceUrl: site.finalUrl,
+      confidence: 0.9,
+    },
+  ];
+
+  const seen = new Set([normaliseUrl(site.finalUrl), normaliseUrl(candidate.website)]);
+
+  for (const item of candidate.evidence ?? []) {
+    if (!item.sourceUrl || seen.has(normaliseUrl(item.sourceUrl))) continue;
+    seen.add(normaliseUrl(item.sourceUrl));
+
+    const page = await fetchPage(item.sourceUrl, deps);
+    if (!page.ok) continue;
+    if (!mentionsCompany(page.text, candidate.companyName, new URL(page.finalUrl).hostname)) continue;
+
+    verified.push({ ...item, sourceUrl: page.finalUrl, sourceName: item.sourceName ?? new URL(page.finalUrl).hostname });
+  }
+
+  return { candidate: { ...candidate, website: site.finalUrl, evidence: verified } };
+}
+
+const normaliseUrl = (value: string): string => {
+  try {
+    const url = new URL(value);
+    return `${url.hostname.replace(/^www\./, '')}${url.pathname.replace(/\/$/, '')}`.toLowerCase();
+  } catch {
+    return value;
+  }
+};

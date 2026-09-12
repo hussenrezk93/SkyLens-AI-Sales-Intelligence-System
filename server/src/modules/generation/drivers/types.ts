@@ -25,6 +25,13 @@ export interface DiscoveryQuery {
   serviceProblem: string | null;
   /** Search terms derived from the Company Brain (FR-DD-01). */
   brainTerms: string[];
+  /**
+   * The campaign's goal, in the words of whoever set it up. Often the clearest
+   * statement of intent there is: a campaign with industry "food" and the goal
+   * "restaurants that need an agency to become famous" wants restaurants, not
+   * the food manufacturers a bare "food" search returns.
+   */
+  goal?: string | null;
   /** How many candidates this call should try to return. */
   limit: number;
 }
