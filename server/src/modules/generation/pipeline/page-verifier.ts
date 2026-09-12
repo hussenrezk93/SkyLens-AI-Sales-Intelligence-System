@@ -32,9 +32,44 @@ export interface VerifierDeps {
   maxRedirects?: number;
 }
 
+export interface PublishedContacts {
+  phones: string[];
+  emails: string[];
+}
+
 export type PageResult =
-  | { ok: true; status: number; finalUrl: string; text: string }
+  | { ok: true; status: number; finalUrl: string; text: string; contacts: PublishedContacts }
   | { ok: false; reason: string };
+
+/**
+ * The contact channels a page publishes on purpose.
+ *
+ * Only explicit links - `tel:`, `mailto:`, WhatsApp - count. They are the
+ * business's own choice to be reached that way, which is what "public business
+ * contact" means here. Numbers or addresses that merely appear in text are left
+ * alone: they could be anyone's, and guessing at them is the kind of inference
+ * the discovery prompt forbids.
+ */
+export function publishedContacts(html: string): PublishedContacts {
+  const phones = new Set<string>();
+  const emails = new Set<string>();
+
+  for (const match of html.matchAll(/href=["']tel:([^"'?]+)/gi)) {
+    const phone = decodeURIComponent(match[1] ?? '').replace(/[^\d+]/g, '');
+    if (phone.replace(/\D/g, '').length >= 6) phones.add(phone);
+  }
+
+  for (const match of html.matchAll(/href=["'](?:https?:\/\/)?(?:wa\.me\/|api\.whatsapp\.com\/send\?phone=)(\+?\d{6,15})/gi)) {
+    phones.add(`+${(match[1] ?? '').replace(/^\+/, '')}`);
+  }
+
+  for (const match of html.matchAll(/href=["']mailto:([^"'?]+)/gi)) {
+    const email = decodeURIComponent(match[1] ?? '').trim().toLowerCase();
+    if (/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(email)) emails.add(email);
+  }
+
+  return { phones: [...phones].slice(0, 3), emails: [...emails].slice(0, 3) };
+}
 
 const USER_AGENT = 'SkyLensLeadVerifier/1.0 (+company verification; respects robots)';
 
@@ -181,7 +216,7 @@ export async function fetchPage(rawUrl: string, deps: VerifierDeps = {}): Promis
     if (response.status < 200 || response.status >= 300) return { ok: false, reason: `HTTP ${response.status}` };
 
     const body = await readCapped(response, maxBytes);
-    return { ok: true, status: response.status, finalUrl: url.toString(), text: pageText(body) };
+    return { ok: true, status: response.status, finalUrl: url.toString(), text: pageText(body), contacts: publishedContacts(body) };
   }
 
   return { ok: false, reason: 'too many redirects' };
@@ -382,6 +417,26 @@ async function showsLocation(site: { text: string; finalUrl: string }, locations
   return false;
 }
 
+/**
+ * Contact channels from the verified site: its home page first, then its
+ * contact page if the home page published none.
+ *
+ * Leads from the web-search source used to arrive with no way to reach them at
+ * all - the model was never asked for contacts, and guessing them is exactly
+ * what it must not do. The company's own site is the right place to read them
+ * from, and it has already been fetched to verify the company.
+ */
+async function siteContacts(site: { finalUrl: string; contacts: PublishedContacts }, deps: VerifierDeps): Promise<PublishedContacts> {
+  if (site.contacts.phones.length > 0 || site.contacts.emails.length > 0) return site.contacts;
+
+  const origin = new URL(site.finalUrl);
+  for (const path of ['/contact-us', '/contact']) {
+    const page = await fetchPage(new URL(path, origin).toString(), deps);
+    if (page.ok && (page.contacts.phones.length > 0 || page.contacts.emails.length > 0)) return page.contacts;
+  }
+  return site.contacts;
+}
+
 export interface VerifyOptions {
   /** The campaign's target locations; a site showing none of them is not a match. */
   locations?: string[];
@@ -457,7 +512,23 @@ export async function verifyCandidate(
     verified.push({ ...item, sourceUrl: page.finalUrl, sourceName: item.sourceName ?? new URL(page.finalUrl).hostname });
   }
 
-  return { candidate: { ...candidate, website: site.finalUrl, evidence: verified } };
+  // Keep whatever contacts the source already had; add the site's own.
+  const published = await siteContacts(site, deps);
+  const known = new Set((candidate.contacts ?? []).flatMap(contact => [contact.phone, contact.email]).filter(Boolean));
+  const fromSite = [
+    ...published.phones.filter(phone => !known.has(phone)).map(phone => ({ phone })),
+    ...published.emails.filter(email => !known.has(email)).map(email => ({ email })),
+  ];
+  const contacts = [...(candidate.contacts ?? []), ...fromSite];
+
+  return {
+    candidate: {
+      ...candidate,
+      website: site.finalUrl,
+      evidence: verified,
+      contacts: contacts.length > 0 ? contacts : undefined,
+    },
+  };
 }
 
 const normaliseUrl = (value: string): string => {

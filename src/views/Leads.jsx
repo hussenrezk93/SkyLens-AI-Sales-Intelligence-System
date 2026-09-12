@@ -134,10 +134,52 @@ export default function Leads({ campaignId, onClearCampaign }) {
         )}
       </Card>
 
-      {openLead && <LeadDetail leadId={openLead} onClose={() => setOpenLead(null)} onChanged={load} />}
+      {openLead && (
+        <Drawer onClose={() => setOpenLead(null)}>
+          <LeadDetail leadId={openLead} onClose={() => setOpenLead(null)} onChanged={load} />
+        </Drawer>
+      )}
     </div>
   );
 }
+
+/**
+ * The lead opens over the list rather than under it.
+ *
+ * Rendered after the table, the detail landed below every row - off-screen on
+ * any real list - so clicking Open appeared to do nothing at all. A panel over
+ * the page is where the eye already is. Escape or the backdrop closes it.
+ */
+function Drawer({ onClose, children }) {
+  useEffect(() => {
+    const onKey = event => { if (event.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  return (
+    <div className="fixed inset-0 z-40 flex justify-end bg-slate-900/30" onClick={onClose}>
+      <div
+        className="h-full w-full max-w-3xl overflow-y-auto bg-slate-50 p-4 shadow-xl"
+        onClick={event => event.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/** Factor names for leads scored before the label was stored with them. */
+const FACTOR_NAMES = {
+  customerFit: 'Customer Fit',
+  evidenceOfNeed: 'Evidence of Need',
+  campaignLocationFit: 'Campaign / Location Fit',
+  verificationQuality: 'Verification Quality',
+  contactability: 'Contactability',
+  informationFreshness: 'Information Freshness',
+};
 
 /** AC-09 — overview, why, evidence, contacts, copilot and history. */
 function LeadDetail({ leadId, onClose, onChanged }) {
@@ -171,7 +213,9 @@ function LeadDetail({ leadId, onClose, onChanged }) {
     }
   };
 
-  if (!lead) return <Card title={t('Lead')}><Loading /></Card>;
+  // An error used to sit behind a loading spinner forever, which is one of the
+  // ways "Open" looked like it did nothing.
+  if (!lead) return <Card title={t('Lead')}>{error ? <ErrorNote error={error} /> : <Loading />}</Card>;
 
   return (
     <Card
@@ -209,14 +253,14 @@ function LeadDetail({ leadId, onClose, onChanged }) {
 
           {lead.explanation.qualificationBlockedReason && (
             <p className="mt-2 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
-              Held in Review: {lead.explanation.qualificationBlockedReason}
+              {t('Held in Review')}: {lead.explanation.qualificationBlockedReason}
             </p>
           )}
 
           <div className="mt-3 space-y-1.5">
             {lead.explanation.factors.map(factor => (
               <div key={factor.factor} className="flex items-center gap-3 text-xs">
-                <span className="w-44 shrink-0 text-slate-600">{factor.factor.replace(/([A-Z])/g, ' $1').toLowerCase()}</span>
+                <span className="w-44 shrink-0 text-slate-600">{factor.label ?? t(FACTOR_NAMES[factor.factor] ?? factor.factor)}</span>
                 <div className="h-1.5 w-32 overflow-hidden rounded-full bg-slate-100">
                   <div className="h-full rounded-full bg-blue-500" style={{ width: `${factor.value * 100}%` }} />
                 </div>
@@ -229,7 +273,7 @@ function LeadDetail({ leadId, onClose, onChanged }) {
 
         {/* FR-VF-02 — evidence keeps its source. */}
         <section>
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Evidence &amp; sources</h3>
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Evidence & sources')}</h3>
           {lead.evidence.length === 0 ? (
             <p className="text-sm text-slate-400">{t('No sourced evidence was gathered.')}</p>
           ) : (

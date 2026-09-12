@@ -341,6 +341,14 @@ const AR = {
   Done: 'خلصنا',
   'Your answer': 'إجابتك',
 
+  'Held in Review': 'محجوز للمراجعة',
+  'Evidence & sources': 'الأدلة والمصادر',
+  'Customer Fit': 'مدى الملاءمة',
+  'Evidence of Need': 'دليل الاحتياج',
+  'Campaign / Location Fit': 'مطابقة الحملة والموقع',
+  'Verification Quality': 'جودة التحقق',
+  'Information Freshness': 'حداثة المعلومات',
+
   // --- Draft ---------------------------------------------------------------
   'Unsaved changes restored from this browser.': 'تم استرجاع تعديلات غير محفوظة من هذا المتصفح.',
   'Discard draft': 'تجاهل المسودة',

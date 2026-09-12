@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test, { describe } from 'node:test';
-import { OsmPlacesDriver, filtersFor, placesFor } from './osm-places.js';
+import { OsmPlacesDriver, filtersFor, isChainBranch, placesFor, targetsSmallFirms } from './osm-places.js';
 import type { DiscoveryQuery } from './types.js';
 
 /**
@@ -74,7 +74,9 @@ describe('osm discovery', () => {
     const result = await driver.discover(QUERY, { maxResultsPerRun: 50 });
     const names = result.candidates.map(item => item.companyName);
 
-    assert.deepEqual(names, ['Kadoura', 'Smouha Clinic'], 'places with a website come first');
+    // No website-first ordering: in Egypt the places with websites are hotels
+    // and universities, so that ordering put the big ones first.
+    assert.deepEqual(names, ['Smouha Clinic', 'Kadoura']);
 
     const clinic = result.candidates.find(item => item.companyName === 'Smouha Clinic');
     assert.equal(clinic?.evidence?.[0]?.sourceUrl, 'https://www.openstreetmap.org/node/11');
@@ -120,5 +122,28 @@ describe('osm discovery', () => {
       new OsmPlacesDriver({ fetchImpl }).discover({ ...QUERY, goal: '', locations: ['Atlantis'] } as DiscoveryQuery, {}),
       /could not find the campaign location/,
     );
+  });
+});
+
+describe('small businesses first', () => {
+  test('a campaign sized at 200 or under is after small firms', () => {
+    assert.equal(targetsSmallFirms(['11-50']), true);
+    assert.equal(targetsSmallFirms(['11-50', '51-200']), true);
+    assert.equal(targetsSmallFirms(['201-500']), false);
+    assert.equal(targetsSmallFirms(['500+']), false);
+    assert.equal(targetsSmallFirms([]), false);
+  });
+
+  test('chain branches are tagged, and go to the back for a small-firm campaign', async () => {
+    assert.equal(isChainBranch({ tags: { brand: 'Hilton' } }), true);
+    assert.equal(isChainBranch({ tags: { name: 'Kadoura' } }), false);
+
+    // Live: hotels of international chains filled a small-business campaign.
+    const { driver } = world([
+      { type: 'node', id: 1, tags: { tourism: 'hotel', name: 'Hilton Green Plaza', brand: 'Hilton', 'brand:wikidata': 'Q598884', phone: '1' } },
+      { type: 'node', id: 2, tags: { amenity: 'restaurant', name: 'Kadoura', phone: '2' } },
+    ]);
+    const result = await driver.discover({ ...QUERY, industries: ['Hospitality', 'Food and beverage'] } as DiscoveryQuery, {});
+    assert.deepEqual(result.candidates.map(item => item.companyName), ['Kadoura', 'Hilton Green Plaza']);
   });
 });

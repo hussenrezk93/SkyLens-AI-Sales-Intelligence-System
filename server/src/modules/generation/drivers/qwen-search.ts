@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { env } from '../../../config/env.js';
 import { childLogger } from '../../../core/logger.js';
 import { verifyCandidate, type VerifierDeps } from '../pipeline/page-verifier.js';
+import { targetsSmallFirms } from './osm-places.js';
 import type { DiscoveredCandidate, DiscoveryQuery, DiscoveryResult, SourceDriver } from './types.js';
 
 /**
@@ -304,6 +305,12 @@ export class QwenSearchDriver implements SourceDriver {
       query.serviceProblem ? `That service helps with: ${query.serviceProblem}.` : '',
       query.companySizes.length && !relaxed
         ? `Prefer companies of about ${query.companySizes.join(' or ')} employees when that is known. Do not leave a company out because its size is unknown.`
+        : '',
+      // Without this the model reaches for the names it knows best - live runs
+      // for small Alexandria firms returned a steel maker, a hospital group and
+      // universities.
+      targetsSmallFirms(query.companySizes)
+        ? 'Prefer small and mid-sized independent local businesses. Avoid national chains, multinationals, listed companies, government bodies and universities.'
         : '',
       query.keywords.length ? `Prefer companies matching: ${query.keywords.join(', ')}.` : '',
       query.excludeKeywords.length ? `Leave out companies matching: ${query.excludeKeywords.join(', ')}.` : '',

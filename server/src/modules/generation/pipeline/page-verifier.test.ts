@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test, { describe } from 'node:test';
-import { fetchPage, isPrivateAddress, mentionsCompany, mentionsLocation, verifyCandidate, type VerifierDeps } from './page-verifier.js';
+import { fetchPage, isPrivateAddress, mentionsCompany, mentionsLocation, publishedContacts, verifyCandidate, type VerifierDeps } from './page-verifier.js';
 
 /**
  * Verifying a model's claims by fetching them.
@@ -351,5 +351,32 @@ describe('what the ERP campaign run taught', () => {
       { locations: ['Egypt'] },
     );
     assert.equal(result, null);
+  });
+});
+
+describe('contacts the site publishes', () => {
+  test('tel, mailto and WhatsApp links are read; numbers in plain text are not', () => {
+    const contacts = publishedContacts(`
+      <a href="tel:+20 3 555 1234">Call</a>
+      <a href="mailto:Sales@Kazaz.example.com?subject=hi">Email</a>
+      <a href="https://wa.me/201001234567">WhatsApp</a>
+      <p>Our founder's mobile is 0100 999 8888</p>`);
+
+    assert.deepEqual(contacts.phones.sort(), ['+201001234567', '+2035551234'].sort());
+    assert.deepEqual(contacts.emails, ['sales@kazaz.example.com']);
+  });
+
+  test('a verified lead carries the contacts its own site publishes', async () => {
+    // Web-search leads arrived with no way to reach them at all.
+    const { candidate: result } = await verifyCandidate(
+      { companyName: 'Kazaz', website: 'https://kazaz.example.com/', evidence: [] },
+      web({
+        'https://kazaz.example.com/': { body: '<h1>Kazaz</h1>' },
+        'https://kazaz.example.com/contact-us': { body: '<a href="tel:035551234">call</a><a href="mailto:hello@kazaz.example.com">mail</a>' },
+      }),
+    );
+
+    assert.ok(result);
+    assert.deepEqual(result.contacts, [{ phone: '035551234' }, { email: 'hello@kazaz.example.com' }]);
   });
 });

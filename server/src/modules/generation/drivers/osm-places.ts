@@ -130,6 +130,20 @@ interface OsmElement {
   tags?: Record<string, string>;
 }
 
+/** A branch of a brand or a large operator, as mappers tag it. */
+export const isChainBranch = (element: { tags?: Record<string, string> }): boolean =>
+  Boolean(element.tags?.brand || element.tags?.['brand:wikidata'] || element.tags?.['operator:wikidata']);
+
+/** True when every size band the campaign names tops out at 200 or below. */
+export function targetsSmallFirms(sizes: string[]): boolean {
+  if (sizes.length === 0) return false;
+  return sizes.every(size => {
+    const numbers = size.match(/\d[\d,]*/g)?.map(value => Number(value.replace(/,/g, ''))) ?? [];
+    if (/\+/.test(size) || numbers.length === 0) return false;
+    return Math.max(...numbers) <= 200;
+  });
+}
+
 const KIND_TAGS = ['amenity', 'shop', 'office', 'tourism', 'healthcare', 'craft', 'industrial', 'man_made', 'leisure'];
 
 export interface OsmDriverOptions {
@@ -209,8 +223,15 @@ export class OsmPlacesDriver implements SourceDriver {
       });
     }
 
-    // Places with a website first: they can reach Qualified; the rest cannot.
-    listed.sort((a, b) => Number(Boolean(b.candidate.website)) - Number(Boolean(a.candidate.website)));
+    // No website-first ordering. It looked sensible - only places with a
+    // verified site can reach Qualified - but in Egypt the places with websites
+    // are hotels, universities and chains, so a campaign for small businesses
+    // got the big ones first. What does push a place back is being a branch of
+    // a chain, which OSM marks with brand tags, when the campaign is after
+    // small firms.
+    if (targetsSmallFirms(query.companySizes)) {
+      listed.sort((a, b) => Number(isChainBranch(a.element)) - Number(isChainBranch(b.element)));
+    }
 
     const results: DiscoveredCandidate[] = [];
     let websitesVerified = 0;

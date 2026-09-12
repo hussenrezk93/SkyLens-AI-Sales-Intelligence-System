@@ -142,6 +142,11 @@ export async function runJob(options: StartJobOptions): Promise<void> {
     // FR-CB-02 — the roles the tenant says decide a purchase. Used when a
     // connector hands over a contact without judging whether it is one.
     const buyerRoles = asStringList(asJsonObject(asJsonObject(brain?.icpJson).raw).buyerRoles);
+
+    // BRD 7.16 - "why this lead" is written for the tenant's sellers, in their
+    // language, not in the language the code happens to be written in.
+    const company = await prisma.company.findUnique({ where: { id: companyId }, select: { language: true } });
+    const explanationLanguage = company?.language === 'AR' ? 'AR' : 'EN';
     const searchContext = asJsonObject(structured.searchContext);
 
     // BR-11 / FR-DD-01 — only ACCEPTED insights reach this point, and they are
@@ -286,7 +291,10 @@ export async function runJob(options: StartJobOptions): Promise<void> {
       return;
     }
 
-    const merged = mergeByCanonicalKey(discovered).slice(0, remaining);
+    // Sources take turns. Concatenated, the first source's results filled
+    // every slot: a live job's ten leads were Qwen's large companies first,
+    // with the map's local businesses cut off after them.
+    const merged = mergeByCanonicalKey(interleaveBySource(discovered)).slice(0, remaining);
 
     await prisma.generationJob.update({
       where: { id: jobId },
@@ -334,6 +342,7 @@ export async function runJob(options: StartJobOptions): Promise<void> {
           context,
           activeRules,
           buyerRoles,
+          explanationLanguage,
           simulated: simulated || candidate.companyName.startsWith('[SIMULATED]'),
         });
 
@@ -419,6 +428,8 @@ async function persistLead(input: {
   activeRules: ActiveRule[];
   /** FR-CB-02 — roles the tenant treats as decision makers. */
   buyerRoles: string[];
+  /** The language the lead's explanation is written in. */
+  explanationLanguage: 'AR' | 'EN';
   simulated: boolean;
 }): Promise<{ qualified: boolean; excluded: boolean }> {
   const prisma = getPrisma();
@@ -443,7 +454,7 @@ async function persistLead(input: {
     };
   }
 
-  const score = computeScore(assessment.scoreInput);
+  const score = computeScore(assessment.scoreInput, input.explanationLanguage);
 
   const lead = await prisma.lead.upsert({
     where: { companyId_canonicalKey: { companyId: input.companyId, canonicalKey: candidate.canonicalKey } },
@@ -567,6 +578,26 @@ async function persistLead(input: {
   });
 
   return { qualified: score.qualificationStatus === 'QUALIFIED', excluded: false };
+}
+
+/** Round-robin across sources, keeping each source's own order. */
+export function interleaveBySource<T extends { connectorId: string }>(candidates: T[]): T[] {
+  const queues = new Map<string, T[]>();
+  for (const candidate of candidates) {
+    const queue = queues.get(candidate.connectorId) ?? [];
+    queue.push(candidate);
+    queues.set(candidate.connectorId, queue);
+  }
+
+  const out: T[] = [];
+  const lanes = [...queues.values()];
+  for (let index = 0; out.length < candidates.length; index += 1) {
+    for (const lane of lanes) {
+      const next = lane[index];
+      if (next) out.push(next);
+    }
+  }
+  return out;
 }
 
 async function finish(jobId: string, status: 'COMPLETED' | 'PARTIAL', note?: string | null): Promise<void> {

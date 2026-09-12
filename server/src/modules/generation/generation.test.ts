@@ -647,3 +647,18 @@ describe('Lead generation pipeline', () => {
     }
   });
 });
+
+describe('sources take turns', () => {
+  test('one source cannot fill every slot before the next is heard', async () => {
+    const { interleaveBySource } = await import('./job-runner.js');
+    const order = interleaveBySource([
+      { connectorId: 'search', name: 'big 1' },
+      { connectorId: 'search', name: 'big 2' },
+      { connectorId: 'search', name: 'big 3' },
+      { connectorId: 'maps', name: 'local 1' },
+      { connectorId: 'maps', name: 'local 2' },
+    ]).map(item => item.name);
+
+    assert.deepEqual(order, ['big 1', 'local 1', 'big 2', 'local 2', 'big 3']);
+  });
+});
