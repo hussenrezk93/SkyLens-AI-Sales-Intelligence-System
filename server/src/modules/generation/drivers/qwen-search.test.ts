@@ -178,3 +178,83 @@ describe('an empty answer', () => {
     });
   });
 });
+
+describe('the target place', () => {
+  test('a city in the goal is what results are verified against, not the country', async () => {
+    // Live: "ERP in Alexandria" with location "Egypt" let Cairo firms through.
+    const { targetPlaces } = await import('./qwen-search.js');
+    assert.deepEqual(targetPlaces({ locations: ['Egypt'], goal: 'ERP systems in Alexandria, Egypt' }).verify, ['Alexandria']);
+    assert.deepEqual(targetPlaces({ locations: ['Egypt'], goal: 'any business' }).verify, ['Egypt']);
+  });
+
+  test('a Cairo firm no longer passes for an Alexandria campaign', async () => {
+    await withKey(async () => {
+      const world = fakeWorld(
+        [
+          { companyName: 'Abu Auf', website: 'https://abuauf.example.com/' },
+          { companyName: 'Kadoura', website: 'https://kadoura.example.com/' },
+        ],
+        {
+          'https://abuauf.example.com/': '<h1>Abu Auf</h1><p>Branches across Cairo and Giza, Egypt</p>',
+          'https://kadoura.example.com/': '<h1>Kadoura</h1><p>Seafood in Bahary, Alexandria</p>',
+        },
+      );
+      const result = await new QwenSearchDriver({ fetchImpl: world.fetchImpl, verifier: world.verifier }).discover(
+        { ...QUERY, locations: ['Egypt'], goal: 'restaurants in Alexandria that need marketing' } as DiscoveryQuery,
+        { maxSearchCalls: 1 },
+      );
+      assert.deepEqual(result.candidates.map(item => item.companyName), ['Kadoura']);
+    });
+  });
+});
+
+describe('learning from earlier runs', () => {
+  test('known leads and known fakes are skipped, and never fetched', async () => {
+    await withKey(async () => {
+      const world = fakeWorld(
+        [
+          { companyName: 'Zooba', website: 'https://zooba.example.com/' },
+          { companyName: 'Already A Lead', website: 'https://already.example.com/' },
+          { companyName: 'Invented Diner', website: 'https://invented.example.com/' },
+        ],
+        {
+          'https://zooba.example.com/': '<h1>Zooba</h1><p>Cairo</p>',
+          'https://already.example.com/': '<h1>Already A Lead</h1><p>Cairo</p>',
+        },
+      );
+
+      const memory = { known: ['Already A Lead'], rejected: ['Invented Diner'], good: [], wrongFit: [] };
+      const result = await new QwenSearchDriver({ fetchImpl: world.fetchImpl, verifier: world.verifier }).discover(
+        { ...QUERY, memory } as DiscoveryQuery,
+        { maxSearchCalls: 1 },
+      );
+
+      assert.deepEqual(result.candidates.map(item => item.companyName), ['Zooba']);
+      assert.equal(world.calls.some(url => url.includes('already.example.com') || url.includes('invented.example.com')), false);
+    });
+  });
+
+  test("the sales team's verdicts are passed to the search", async () => {
+    await withKey(async () => {
+      let prompt = '';
+      const fetchImpl = (async (input: string | URL, init?: RequestInit) => {
+        if (String(input).includes('/api/v1/services/aigc/')) {
+          prompt = JSON.parse(String(init?.body)).input.messages[1].content[0].text;
+        }
+        return new Response(JSON.stringify({ output: { choices: [{ message: { content: [{ text: '{"companies":[]}' }] } }] }, usage: {} }), { status: 200 });
+      }) as typeof fetch;
+
+      const memory = {
+        known: [],
+        rejected: ['Fake Co'],
+        good: [{ name: 'Kadoura', industry: 'Restaurant', location: 'Alexandria' }],
+        wrongFit: [{ name: 'Hilton', reason: 'too big' }],
+      };
+      await new QwenSearchDriver({ fetchImpl }).discover({ ...QUERY, memory } as DiscoveryQuery, { maxSearchCalls: 1 }).catch(() => undefined);
+
+      assert.match(prompt, /good clients.*Kadoura - Restaurant - Alexandria/);
+      assert.match(prompt, /wrong fit.*Hilton \(too big\)/);
+      assert.match(prompt, /Do not propose these: Fake Co/);
+    });
+  });
+});

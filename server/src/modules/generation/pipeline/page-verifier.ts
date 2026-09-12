@@ -364,15 +364,23 @@ function siteOf(hostname: string): string {
  */
 const LOCATION_SIGNS: Record<string, string[]> = {
   egypt: ['egypt', 'مصر', 'cairo', 'القاهره', 'giza', 'الجيزه', 'alexandria', 'الاسكندريه', '+20', 'maadi', 'zamalek', 'heliopolis', 'new cairo', 'sheikh zayed', '6th of october'],
-  cairo: ['cairo', 'القاهره', 'maadi', 'zamalek', 'heliopolis', 'new cairo', 'nasr city'],
+  cairo: ['cairo', 'القاهره', 'maadi', 'zamalek', 'heliopolis', 'new cairo', 'nasr city', '+202', '+20 2'],
+  // Neighbourhoods and the 03 area code, because a local business's contact
+  // page says "Smouha" or "03-5xxxxxx" far more often than "Alexandria".
+  alexandria: ['alexandria', 'الاسكندريه', 'اسكندريه', 'smouha', 'سموحه', 'sporting', 'gleem', 'stanley', 'sidi gaber', 'سيدي جابر', 'miami', 'montaza', 'المنتزه', 'agami', 'العجمي', 'borg el arab', 'برج العرب', 'raml', 'محطه الرمل', 'louran', 'loran', 'kafr abdo', '+203', '+20 3'],
   'saudi arabia': ['saudi', 'السعوديه', 'riyadh', 'الرياض', 'jeddah', 'جده', '+966'],
   'united arab emirates': ['uae', 'emirates', 'الامارات', 'dubai', 'دبي', 'abu dhabi', 'ابوظبي', '+971'],
   uae: ['uae', 'emirates', 'الامارات', 'dubai', 'دبي', 'abu dhabi', '+971'],
 };
 
-/** Country-code domains that place a site in a market on their own. */
+/**
+ * Country-code domains that place a site in a country on their own.
+ *
+ * Countries only. The first version let .eg count for Alexandria too, and
+ * nu.edu.eg - a university in Sheikh Zayed - passed as an Alexandria lead.
+ */
 const LOCATION_TLDS: Record<string, string> = {
-  egypt: '.eg', cairo: '.eg', alexandria: '.eg',
+  egypt: '.eg',
   'saudi arabia': '.sa', 'united arab emirates': '.ae', uae: '.ae',
 };
 

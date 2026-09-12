@@ -7,6 +7,7 @@ import { mergeByCanonicalKey } from './pipeline/canonical.js';
 import { assess, type FitRule } from './pipeline/assess.js';
 import { isDecisionMaker } from './pipeline/decision-maker.js';
 import { recordExternalUsage } from '../../ai/run.js';
+import { loadDiscoveryMemory } from './discovery-memory.js';
 import {
   applyRulesToCandidate,
   applyRulesToQuery,
@@ -177,6 +178,9 @@ export async function runJob(options: StartJobOptions): Promise<void> {
       // FR-DD-01 — the brain contributes to the search strategy.
       brainTerms: asStringList(searchContext.primaryTerms),
       goal: campaign.goal,
+      // Each run learns from the last: what was found, what was fake, and
+      // what the sellers thought of it.
+      memory: await loadDiscoveryMemory(companyId, campaignId),
       limit: 0,
     };
 

@@ -147,3 +147,15 @@ describe('small businesses first', () => {
     assert.deepEqual(result.candidates.map(item => item.companyName), ['Kadoura', 'Hilton Green Plaza']);
   });
 });
+
+describe('learning from earlier runs (maps)', () => {
+  test('places the campaign already has are not handed back', async () => {
+    const { driver } = world([
+      { type: 'node', id: 1, tags: { amenity: 'restaurant', name: 'Kadoura', phone: '1' } },
+      { type: 'node', id: 2, tags: { amenity: 'restaurant', name: 'New Place', phone: '2' } },
+    ]);
+    const memory = { known: ['Kadoura'], rejected: [], good: [], wrongFit: [] };
+    const result = await driver.discover({ ...QUERY, memory } as DiscoveryQuery, {});
+    assert.deepEqual(result.candidates.map(item => item.companyName), ['New Place']);
+  });
+});

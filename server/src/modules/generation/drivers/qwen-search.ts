@@ -2,7 +2,23 @@ import { z } from 'zod';
 import { env } from '../../../config/env.js';
 import { childLogger } from '../../../core/logger.js';
 import { verifyCandidate, type VerifierDeps } from '../pipeline/page-verifier.js';
-import { targetsSmallFirms } from './osm-places.js';
+import { placesFor, targetsSmallFirms } from './osm-places.js';
+import { EMPTY_MEMORY, nameSet } from '../discovery-memory.js';
+
+/**
+ * The places a result must be in, most specific first.
+ *
+ * A city named in the goal outranks a country in the locations, as it does for
+ * the map source. A live job for "ERP in Alexandria" with location "Egypt"
+ * was verified against "Egypt", so Cairo firms passed and made up half of it.
+ */
+export function targetPlaces(query: Pick<DiscoveryQuery, 'locations' | 'goal'>): { prompt: string; verify: string[] } {
+  const cities = placesFor(query).filter(place => place.includes(','));
+  if (cities.length > 0) {
+    return { prompt: cities.join(' or '), verify: cities.map(place => place.split(',')[0]!.trim()) };
+  }
+  return { prompt: query.locations.join(', '), verify: query.locations };
+}
 import type { DiscoveredCandidate, DiscoveryQuery, DiscoveryResult, SourceDriver } from './types.js';
 
 /**
@@ -106,8 +122,11 @@ export class QwenSearchDriver implements SourceDriver {
     const model = env.QWEN_SEARCH_MODEL;
     const startedAt = performance.now();
 
+    const memory = query.memory ?? EMPTY_MEMORY;
     const verified: DiscoveredCandidate[] = [];
     const proposed = new Set<string>();
+    // Known leads and known fakes are never worth a fetch.
+    const skip = new Set([...nameSet(memory.known), ...nameSet(memory.rejected)]);
     const rejections: Record<string, number> = {};
     // Which companies were turned away and why - kept on the source run so a
     // thin result can be explained without re-running (and re-paying for) it.
@@ -137,7 +156,9 @@ export class QwenSearchDriver implements SourceDriver {
         break;
       }
 
-      const fresh = parsed.companies.filter(item => !proposed.has(item.companyName.toLowerCase()));
+      const fresh = parsed.companies.filter(
+        item => !proposed.has(item.companyName.toLowerCase()) && !skip.has(item.companyName.trim().toLowerCase()),
+      );
       if (fresh.length === 0) {
         // The same prompt that returned twenty companies in one live run came
         // back empty in the next - the model is not deterministic about it.
@@ -159,7 +180,7 @@ export class QwenSearchDriver implements SourceDriver {
       // Checked a few at a time: each check is one to three page fetches.
       for (let index = 0; index < fresh.length; index += 4) {
         const slice = fresh.slice(index, index + 4);
-        const outcomes = await Promise.all(slice.map(item => this.#verify(item, query.locations)));
+        const outcomes = await Promise.all(slice.map(item => this.#verify(item, targetPlaces(query).verify)));
         for (const [position, outcome] of outcomes.entries()) {
           if (outcome.candidate) {
             const domain = hostOf(outcome.candidate.website);
@@ -214,6 +235,8 @@ export class QwenSearchDriver implements SourceDriver {
         rejections,
         rejected,
         stoppedEarly,
+        // What this run was told by earlier ones (discovery-memory.ts).
+        memory: { known: memory.known.length, rejected: memory.rejected.length, good: memory.good.length, wrongFit: memory.wrongFit.length },
       },
     };
   }
@@ -290,7 +313,8 @@ export class QwenSearchDriver implements SourceDriver {
    * buying" as traits the prospects must have.
    */
   #prompt(query: DiscoveryQuery, batchSize: number, alreadyProposed: string[], relaxed = false): string {
-    const where = query.locations.length ? ` in ${query.locations.join(', ')}` : '';
+    const place = targetPlaces(query).prompt;
+    const where = place ? ` located in ${place}` : '';
     const goal = query.goal?.trim();
     // With a goal, the industry is only a hint: a goal asking for restaurants
     // beside an industry field saying "food" returned food manufacturers when
@@ -300,6 +324,9 @@ export class QwenSearchDriver implements SourceDriver {
     return [
       goal ? `The seller is looking for, in their words - this decides what kind of company to return: ${goal}` : '',
       `Find up to ${batchSize} real, currently operating companies${what}${where} that match that.`,
+      place
+        ? `Only companies that operate in ${place} - headquartered there or with a branch there. A company elsewhere in the country does not qualify.`
+        : '',
       goal && query.industries.length && !relaxed ? `Industry hint: ${query.industries.join(', ')}.` : '',
       `They are prospective clients for a company selling: ${query.serviceName}.`,
       query.serviceProblem ? `That service helps with: ${query.serviceProblem}.` : '',
@@ -317,12 +344,36 @@ export class QwenSearchDriver implements SourceDriver {
       query.brainTerms.length
         ? `For context, the seller offers: ${query.brainTerms.join(', ')}. The companies do not need to do these things themselves.`
         : '',
-      // Without this every batch proposes the same best-known names again.
-      alreadyProposed.length ? `Already found, do not return these again: ${alreadyProposed.join(', ')}.` : '',
+      ...memoryLines(query.memory ?? EMPTY_MEMORY, alreadyProposed),
     ]
       .filter(Boolean)
       .join('\n');
   }
+}
+
+/**
+ * The memory, as instructions. Lists are capped so a long-running campaign
+ * does not grow the prompt without bound.
+ */
+function memoryLines(memory: import('../discovery-memory.js').DiscoveryMemory, alreadyProposed: string[]): string[] {
+  const already = [...new Set([...alreadyProposed, ...memory.known])].slice(0, 80);
+  return [
+    // Without this every run proposes the same best-known names again.
+    already.length ? `Already found, do not return these again: ${already.join(', ')}.` : '',
+    memory.rejected.length
+      ? `Checked before and found wrong - the website did not exist or belonged to someone else. Do not propose these: ${memory.rejected.slice(0, 40).join(', ')}.`
+      : '',
+    memory.good.length
+      ? `The sales team found these to be good clients. Find more businesses like them: ${memory.good
+          .map(item => [item.name, item.industry, item.location].filter(Boolean).join(' - '))
+          .join('; ')}.`
+      : '',
+    memory.wrongFit.length
+      ? `The sales team marked these a wrong fit. Avoid businesses like them: ${memory.wrongFit
+          .map(item => (item.reason ? `${item.name} (${item.reason})` : item.name))
+          .join('; ')}.`
+      : '',
+  ];
 }
 
 const hostOf = (value: string | undefined): string | null => {

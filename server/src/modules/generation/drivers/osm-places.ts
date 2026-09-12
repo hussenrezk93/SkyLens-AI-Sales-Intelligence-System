@@ -2,6 +2,7 @@ import { env } from '../../../config/env.js';
 import { childLogger } from '../../../core/logger.js';
 import { verifyCandidate, type VerifierDeps } from '../pipeline/page-verifier.js';
 import type { DiscoveredCandidate, DiscoveryQuery, DiscoveryResult, SourceDriver } from './types.js';
+import { nameSet } from '../discovery-memory.js';
 
 /**
  * Discovery from OpenStreetMap - businesses that are actually on the map.
@@ -178,6 +179,9 @@ export class OsmPlacesDriver implements SourceDriver {
     const elements = await this.#overpass(place, filters, requested * 4);
 
     const excluded = query.excludeKeywords.map(keyword => keyword.toLowerCase()).filter(Boolean);
+    // Places this campaign already has, and places sellers called a wrong fit,
+    // are not handed back: a second run should bring new businesses.
+    const alreadyHave = nameSet([...(query.memory?.known ?? []), ...(query.memory?.wrongFit ?? []).map(item => item.name)]);
     const seen = new Set<string>();
     const listed: Array<{ element: OsmElement; candidate: DiscoveredCandidate }> = [];
 
@@ -186,6 +190,7 @@ export class OsmPlacesDriver implements SourceDriver {
       const name = tags['name:en'] ?? tags.name;
       if (!name) continue;
       if (excluded.some(keyword => name.toLowerCase().includes(keyword))) continue;
+      if (alreadyHave.has(name.trim().toLowerCase()) || alreadyHave.has((tags.name ?? '').trim().toLowerCase())) continue;
 
       const website = tags.website ?? tags['contact:website'] ?? tags.url;
       const phone = tags.phone ?? tags['contact:phone'] ?? tags['contact:mobile'];

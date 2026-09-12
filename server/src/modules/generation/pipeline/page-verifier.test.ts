@@ -380,3 +380,18 @@ describe('contacts the site publishes', () => {
     assert.deepEqual(result.contacts, [{ phone: '035551234' }, { email: 'hello@kazaz.example.com' }]);
   });
 });
+
+describe('city, not country', () => {
+  test('a country domain proves the country only', () => {
+    // nu.edu.eg - a university in Sheikh Zayed - passed as an Alexandria lead.
+    assert.equal(mentionsLocation('welcome', ['Egypt'], 'nu.edu.eg'), true);
+    assert.equal(mentionsLocation('welcome', ['Alexandria'], 'nu.edu.eg'), false);
+  });
+
+  test('Alexandria is recognised by its neighbourhoods and its area code', () => {
+    assert.equal(mentionsLocation('Our branch in Smouha', ['Alexandria']), true);
+    assert.equal(mentionsLocation('فرعنا في سموحة', ['Alexandria']), true);
+    assert.equal(mentionsLocation('call +20 3 555 1234', ['Alexandria']), true);
+    assert.equal(mentionsLocation('Branches across Cairo and Giza', ['Alexandria']), false);
+  });
+});
