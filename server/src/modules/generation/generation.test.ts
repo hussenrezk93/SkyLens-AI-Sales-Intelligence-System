@@ -9,7 +9,8 @@ import { canonicalKey, mergeByCanonicalKey, normaliseName } from './pipeline/can
 import { QUALIFIED_THRESHOLD, SCORE_WEIGHTS, computeScore } from './pipeline/scoring.js';
 
 /**
- * Lead generation (BRD 7.8, FR-GN-01..06, FR-DD-04..06, FR-VF-06, BR-13).
+ * Lead generation
+ * (BRD 7.8; FR-GN-01..06, FR-DD-04..06, FR-VF-06, BR-13; AC-04, AC-06, AC-07, AC-16).
  *
  * Runs against the simulation driver, so the whole pipeline is exercised
  * end to end without source credentials — and the tests assert that everything
@@ -275,6 +276,88 @@ describe('Lead generation pipeline', () => {
     assert.equal(response.body.data.progress.total, 6);
 
     await waitForJob(response.body.data.id);
+  });
+
+  test('widens its own search once, without anyone editing the campaign', async () => {
+    const prisma = getPrisma();
+    const scarce = await prisma.sourceConnector.create({
+      data: {
+        companyId: fixture.companyId,
+        name: `Scarce Search ${Math.random().toString(36).slice(2, 7)}`,
+        provider: 'WEB_SEARCH',
+        config: { simulatedLatencyMs: 0, simulatedMaxResults: 2 },
+      },
+    });
+
+    const created = await client.post(
+      api('/campaigns'),
+      {
+        name: `Short ${Math.random().toString(36).slice(2, 7)}`,
+        serviceId: fixture.serviceId,
+        targetFilters: { industries: ['Manufacturing'], locations: ['Egypt'] },
+        qualityMode: 'BALANCED',
+        requestedLeads: 6,
+        connectorIds: [scarce.id],
+      },
+      bearer(adminToken),
+    );
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+
+    const start = await client.post(api(`/campaigns/${created.body.data.id}/generate`), {}, bearer(adminToken));
+    const job = await waitForJob(start.body.data.id);
+
+    const runs = await prisma.sourceRun.count({ where: { jobId: job.id } });
+    const stored = await prisma.generationJob.findUniqueOrThrow({ where: { id: job.id }, select: { stageProgress: true } });
+
+    assert.equal(runs, 2, 'a second, wider pass ran');
+    assert.equal((stored.stageProgress as Record<string, unknown>).widened, true);
+  });
+
+  test('when every source fails, the job fails loudly and invents nothing (BR-05)', async () => {
+    // What a Gemini key without billing produces today: grounded search answers
+    // 429, and it is the only discovery source. The job must end FAILED with a
+    // reason a person can act on - not COMPLETED with nothing, and never with
+    // a fallback to made-up companies.
+    const prisma = getPrisma();
+    const refusing = await prisma.sourceConnector.create({
+      data: {
+        companyId: fixture.companyId,
+        name: `Refusing Search ${Math.random().toString(36).slice(2, 7)}`,
+        provider: 'WEB_SEARCH',
+        config: { simulatedLatencyMs: 0, simulatedFailure: 'You exceeded your current quota (429)' },
+      },
+    });
+
+    const created = await client.post(
+      api('/campaigns'),
+      {
+        name: `Refused ${Math.random().toString(36).slice(2, 7)}`,
+        serviceId: fixture.serviceId,
+        targetFilters: { industries: ['Manufacturing'], locations: ['Egypt'] },
+        qualityMode: 'BALANCED',
+        requestedLeads: 4,
+        connectorIds: [refusing.id],
+      },
+      bearer(adminToken),
+    );
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+
+    const start = await client.post(api(`/campaigns/${created.body.data.id}/generate`), {}, bearer(adminToken));
+    const job = await waitForJob(start.body.data.id);
+
+    assert.equal(job.status, 'FAILED');
+    assert.match(job.errorMessage ?? '', /every configured discovery source failed/i);
+    // The job's own message names the source and its reason, so nobody has to
+    // dig through the source-run log to learn why.
+    assert.match(job.errorMessage ?? '', /WEB_SEARCH: You exceeded your current quota \(429\)/);
+
+    const leads = await prisma.campaignLead.count({ where: { campaignId: created.body.data.id } });
+    assert.equal(leads, 0, 'a failed discovery must not produce a single lead');
+
+    // The source's own error is kept where an admin will look for it.
+    const runs = await client.get(api(`/jobs/${job.id}/source-runs`), bearer(adminToken));
+    assert.equal(runs.body.data[0].status, 'FAILED');
+    assert.match(runs.body.data[0].errorMessage, /429/);
   });
 
   test('a completed job reports X/Y ready, stages and its qualified count', async () => {
@@ -597,5 +680,31 @@ describe('Lead generation pipeline', () => {
     } finally {
       await prisma.company.deleteMany({ where: { id: other.id } });
     }
+  });
+});
+
+describe('sources take turns', () => {
+  test('one source cannot fill every slot before the next is heard', async () => {
+    const { interleaveBySource } = await import('./job-runner.js');
+    const order = interleaveBySource([
+      { connectorId: 'search', name: 'big 1' },
+      { connectorId: 'search', name: 'big 2' },
+      { connectorId: 'search', name: 'big 3' },
+      { connectorId: 'maps', name: 'local 1' },
+      { connectorId: 'maps', name: 'local 2' },
+    ]).map(item => item.name);
+
+    assert.deepEqual(order, ['big 1', 'local 1', 'big 2', 'local 2', 'big 3']);
+  });
+});
+
+describe('why a job came up short', () => {
+  test('says the sources found too few, when that is what happened', async () => {
+    // A live job produced 3 of 10 and blamed "the quality threshold" - the
+    // sources had only found 3.
+    const { shortfallReason } = await import('./job-runner.js');
+    assert.match(shortfallReason(3, 10, 3, 0), /sources found only 3 usable companies/);
+    assert.match(shortfallReason(6, 10, 14, 0), /quality threshold/);
+    assert.match(shortfallReason(6, 10, 14, 2), /excluded by accepted learning rules/);
   });
 });

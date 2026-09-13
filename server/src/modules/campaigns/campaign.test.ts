@@ -8,7 +8,7 @@ import { startTestServer, type TestClient } from '../../testing/http-client.js';
 
 /**
  * Campaign setup, budget enforcement and the cost calculator
- * (BRD 7.2, 7.3, 7.15; FR-CA-01..06; BR-15).
+ * (BRD 7.2, 7.3, 7.15; FR-CA-01..06; BR-15; AC-02, AC-03, AC-15).
  */
 
 const api = (path: string) => `${env.API_PREFIX}${path}`;

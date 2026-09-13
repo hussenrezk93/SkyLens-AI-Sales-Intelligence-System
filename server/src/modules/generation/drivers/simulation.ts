@@ -17,8 +17,8 @@ import type { DiscoveredCandidate, DiscoveryQuery, DiscoveryResult, SourceDriver
  *   - Its evidence points at no URL and is named "Simulated source" with low
  *     confidence, so it can never satisfy the verification gate that FR-VF-06
  *     requires for a Qualified lead.
- *   - It is refused outright in production unless someone deliberately sets
- *     ALLOW_SIMULATED_DISCOVERY=true.
+ *   - It runs only under NODE_ENV=test. Development and production have no
+ *     path to it at all: an unsupported connector fails instead.
  *
  * It exists so the pipeline, the scoring, the progress reporting and the sales
  * workflow can all be built and tested before real source credentials exist.
@@ -68,6 +68,10 @@ export class SimulationDriver implements SourceDriver {
     const latency = typeof config.simulatedLatencyMs === 'number' ? config.simulatedLatencyMs : 25;
     await new Promise(resolve => setTimeout(resolve, latency));
 
+    // Lets a test reproduce a source that refuses to answer - a 429 from a
+    // search API with no quota is the case that motivated it.
+    if (typeof config.simulatedFailure === 'string') throw new Error(config.simulatedFailure);
+
     const seed = [
       this.provider,
       query.industries.join(','),
@@ -77,7 +81,10 @@ export class SimulationDriver implements SourceDriver {
 
     const candidates: DiscoveredCandidate[] = [];
 
-    for (let index = 0; index < query.limit; index += 1) {
+    // Lets a test reproduce a source that finds fewer companies than asked.
+    const count = typeof config.simulatedMaxResults === 'number' ? Math.min(query.limit, config.simulatedMaxResults) : query.limit;
+
+    for (let index = 0; index < count; index += 1) {
       const r1 = seeded(seed, index);
       const r2 = seeded(seed, index + 1000);
       const r3 = seeded(seed, index + 2000);

@@ -1,4 +1,4 @@
-import { env } from '../config/env.js';
+import { env, isTest } from '../config/env.js';
 import { childLogger } from '../core/logger.js';
 import { MockAiProvider } from './providers/mock.js';
 import type { AiProvider } from './types.js';
@@ -25,8 +25,15 @@ async function build(): Promise<AiProvider> {
       const { OpenAiProvider } = await import('./providers/openai.js');
       return new OpenAiProvider();
     }
+    case 'gemini': {
+      const { GeminiAiProvider } = await import('./providers/gemini.js');
+      return new GeminiAiProvider();
+    }
     case 'mock':
     default:
+      if (!isTest) {
+        throw new Error('AI_PROVIDER=mock is test-only. Configure a live AI provider.');
+      }
       return new MockAiProvider();
   }
 }

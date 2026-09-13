@@ -1,0 +1,691 @@
+{
+  "/company": {
+    "data": {
+      "id": "01890000-0000-7000-8000-000000000001",
+      "name": "SkyLens Media Agency",
+      "industry": "Marketing & Media",
+      "website": "https://skylens.agency",
+      "language": "AR",
+      "createdAt": "2026-09-09T07:09:58.348Z",
+      "_count": {
+        "users": 2,
+        "services": 2,
+        "campaigns": 2
+      }
+    }
+  },
+  "/company/brain": {
+    "data": {
+      "id": "01a08500-832f-708f-a4b9-bbadd91cefa2",
+      "companyId": "01890000-0000-7000-8000-000000000001",
+      "profile": {
+        "name": "SkyLens Media Agency",
+        "industry": "Marketing & Media",
+        "websites": [
+          "https://skylens.agency"
+        ],
+        "description": "Full-service media agency delivering brand campaigns, content production and performance marketing for B2B and B2C clients across the MENA region.",
+        "businessModel": "B2B",
+        "targetSummary": "Growing companies that already invest in marketing but lack in-house creative and media-buying capacity."
+      },
+      "icp": {
+        "locations": [
+          "Egypt",
+          "Saudi Arabia",
+          "United Arab Emirates"
+        ],
+        "buyerRoles": [],
+        "industries": [
+          "Retail",
+          "Real Estate",
+          "Healthcare",
+          "Education",
+          "Hospitality"
+        ],
+        "companySizes": [
+          "11-50",
+          "51-200",
+          "201-500"
+        ],
+        "customerType": "B2B",
+        "importantTraits": [
+          "Has an active website or social presence",
+          "Runs paid campaigns or has recently launched a product",
+          "Has a marketing budget but no in-house creative team"
+        ]
+      },
+      "inScopeRules": [
+        {
+          "values": [
+            "Retail",
+            "Real Estate",
+            "Healthcare",
+            "Education",
+            "Hospitality"
+          ],
+          "weight": 1,
+          "operator": "in",
+          "dimension": "industry"
+        },
+        {
+          "values": [
+            "11-50",
+            "51-200",
+            "201-500"
+          ],
+          "weight": 0.8,
+          "operator": "in",
+          "dimension": "companySize"
+        },
+        {
+          "values": [
+            "Egypt",
+            "Saudi Arabia",
+            "United Arab Emirates"
+          ],
+          "weight": 0.9,
+          "operator": "in",
+          "dimension": "location"
+        }
+      ],
+      "outScopeRules": [
+        {
+          "reason": "Procurement cycles are outside the agency model",
+          "values": [
+            "Government",
+            "Defense"
+          ],
+          "weight": 1,
+          "operator": "in",
+          "dimension": "industry"
+        },
+        {
+          "reason": "Budget rarely supports a retained engagement",
+          "values": [
+            "1-10"
+          ],
+          "weight": 1,
+          "operator": "in",
+          "dimension": "companySize"
+        },
+        {
+          "reason": "Already served internally",
+          "values": [
+            true
+          ],
+          "weight": 1,
+          "operator": "equals",
+          "dimension": "hasInHouseAgency"
+        }
+      ],
+      "salesKnowledge": {
+        "competitors": [
+          "Local boutique agencies",
+          "Freelance media buyers"
+        ],
+        "sellingPoints": [
+          "One team covers strategy, creative production and media buying",
+          "Arabic-first creative built for MENA audiences",
+          "Performance reporting tied to pipeline, not impressions"
+        ],
+        "commonObjections": [
+          {
+            "guidance": "Ask what is not being covered today, and offer a scoped pilot on that gap.",
+            "objection": "We already work with an agency"
+          },
+          {
+            "guidance": "Reframe on cost per qualified lead rather than monthly retainer.",
+            "objection": "Too expensive"
+          },
+          {
+            "guidance": "Position as overflow capacity for production peaks.",
+            "objection": "We handle it in-house"
+          }
+        ],
+        "pastWinnerPatterns": [
+          "Recently launched a new branch or product line",
+          "Actively hiring marketing roles",
+          "Running ads with weak creative quality"
+        ]
+      },
+      "structured": {
+        "profile": {
+          "notes": "Targeting growing companies that invest in marketing but lack in-house creative and media-buying capacity.",
+          "confidence": "high",
+          "positioning": "Full-service media agency delivering brand campaigns, content production and performance marketing for B2B and B2C clients across the MENA region.",
+          "searchContext": {
+            "primaryTerms": [
+              "brand campaigns",
+              "content production",
+              "performance marketing",
+              "media buying"
+            ],
+            "locationTerms": [
+              "Egypt",
+              "Saudi Arabia",
+              "United Arab Emirates",
+              "MENA"
+            ],
+            "exclusionTerms": [
+              "Government",
+              "Defense"
+            ]
+          },
+          "needIndicators": [
+            "Recently launched a new branch or product line",
+            "Actively hiring marketing roles",
+            "Running ads with weak creative quality"
+          ],
+          "valueProposition": "One team covers strategy, creative production and media buying with Arabic-first creative built for MENA audiences and performance reporting tied to pipeline, not impressions.",
+          "idealCustomerProfile": {
+            "traits": [
+              "Has an active website or social presence",
+              "Runs paid campaigns or has recently launched a product",
+              "Has a marketing budget but no in-house creative team"
+            ],
+            "locations": [
+              "Egypt",
+              "Saudi Arabia",
+              "United Arab Emirates"
+            ],
+            "buyerRoles": [],
+            "industries": [
+              "Retail",
+              "Real Estate",
+              "Healthcare",
+              "Education",
+              "Hospitality"
+            ],
+            "companySizes": [
+              "11-50",
+              "51-200",
+              "201-500"
+            ]
+          }
+        },
+        "icp": {
+          "traits": [
+            "Has an active website or social presence",
+            "Runs paid campaigns or has recently launched a product",
+            "Has a marketing budget but no in-house creative team"
+          ],
+          "locations": [
+            "Egypt",
+            "Saudi Arabia",
+            "United Arab Emirates"
+          ],
+          "buyerRoles": [],
+          "industries": [
+            "Retail",
+            "Real Estate",
+            "Healthcare",
+            "Education",
+            "Hospitality"
+          ],
+          "companySizes": [
+            "11-50",
+            "51-200",
+            "201-500"
+          ]
+        },
+        "generatedAt": "2026-09-11T13:10:24.049Z",
+        "model": "gemini-3.5-flash-lite",
+        "simulated": false
+      },
+      "isStructured": true,
+      "updatedAt": "2026-09-11T13:10:24.049Z"
+    }
+  },
+  "/company/readiness": {
+    "data": {
+      "hasBrain": true,
+      "hasFitRules": true,
+      "hasActiveService": true,
+      "isStructured": true,
+      "activeServices": 2,
+      "readyForCampaign": true,
+      "aiSimulated": false
+    }
+  },
+  "/services": {
+    "data": [
+      {
+        "id": "01a08500-8339-7660-9dc6-427fd12fc42b",
+        "name": "Brand Identity & Content Production",
+        "description": "Brand system, key visuals and a quarterly content library for social and web.",
+        "priceRange": "$5,000 - $25,000 / project",
+        "problemSolved": "Inconsistent brand presentation that undermines trust with enterprise buyers.",
+        "keyBenefit": "A reusable content system instead of one-off deliverables.",
+        "isActive": true,
+        "createdAt": "2026-09-09T07:09:58.457Z",
+        "updatedAt": "2026-09-09T07:09:58.457Z",
+        "_count": {
+          "campaigns": 2
+        }
+      },
+      {
+        "id": "01a08500-8337-71df-a510-38c38e775bc7",
+        "name": "Performance Marketing Retainer",
+        "description": "Monthly paid-media management across Meta, Google and TikTok with creative production included.",
+        "priceRange": "$2,000 - $8,000 / month",
+        "problemSolved": "Marketing spend that produces impressions but no measurable pipeline.",
+        "keyBenefit": "A single team owns creative and media buying, so testing cycles are days rather than weeks.",
+        "isActive": true,
+        "createdAt": "2026-09-09T07:09:58.455Z",
+        "updatedAt": "2026-09-09T07:09:58.455Z",
+        "_count": {
+          "campaigns": 0
+        }
+      }
+    ]
+  },
+  "/connectors": {
+    "data": [
+      {
+        "id": "01a08500-834d-74c6-9d79-c7d35e29c61e",
+        "name": "Business Directories",
+        "provider": "BUSINESS_DIRECTORY",
+        "status": "ACTIVE",
+        "scope": "shared",
+        "config": {
+          "rateLimitPerMinute": 20
+        },
+        "lastErrorAt": null,
+        "lastErrorMessage": null,
+        "createdAt": "2026-09-09T07:09:58.477Z"
+      },
+      {
+        "id": "01a08500-834b-718b-8ab7-30f0bad579b5",
+        "name": "Company Website Reader",
+        "provider": "COMPANY_WEBSITE",
+        "status": "ACTIVE",
+        "scope": "shared",
+        "config": {
+          "respectRobotsTxt": true,
+          "rateLimitPerMinute": 30
+        },
+        "lastErrorAt": null,
+        "lastErrorMessage": null,
+        "createdAt": "2026-09-09T07:09:58.475Z"
+      },
+      {
+        "id": "01a08500-834f-74f8-bfc2-efac357432e2",
+        "name": "Maps & Business Database",
+        "provider": "MAPS_BUSINESS_DATABASE",
+        "status": "ACTIVE",
+        "scope": "shared",
+        "config": {
+          "rateLimitPerMinute": 30
+        },
+        "lastErrorAt": null,
+        "lastErrorMessage": null,
+        "createdAt": "2026-09-09T07:09:58.479Z"
+      },
+      {
+        "id": "01a08500-8350-7106-a876-616af779b9a9",
+        "name": "Public Business API",
+        "provider": "PUBLIC_BUSINESS_API",
+        "status": "ACTIVE",
+        "scope": "shared",
+        "config": {
+          "rateLimitPerMinute": 20
+        },
+        "lastErrorAt": null,
+        "lastErrorMessage": null,
+        "createdAt": "2026-09-09T07:09:58.480Z"
+      },
+      {
+        "id": "01a08500-8348-7248-a9c5-c5e0e6b66156",
+        "name": "Web Search",
+        "provider": "WEB_SEARCH",
+        "status": "ACTIVE",
+        "scope": "shared",
+        "config": {
+          "maxResultsPerQuery": 20,
+          "rateLimitPerMinute": 60
+        },
+        "lastErrorAt": null,
+        "lastErrorMessage": null,
+        "createdAt": "2026-09-09T07:09:58.472Z"
+      }
+    ]
+  },
+  "/campaigns": {
+    "data": [
+      {
+        "id": "01a08aed-6aca-706e-bbc4-1cd16f81e6f7",
+        "name": "Pipeline Smoke",
+        "goal": null,
+        "targetType": "B2B",
+        "targetFilters": {
+          "keywords": [],
+          "locations": [
+            "Egypt"
+          ],
+          "industries": [
+            "Retail",
+            "Hospitality"
+          ],
+          "companySizes": [],
+          "excludeKeywords": []
+        },
+        "qualityMode": "BALANCED",
+        "requestedLeads": 12,
+        "status": "COMPLETED",
+        "estimatedCost": 0.84,
+        "estimatedSeconds": 36,
+        "archivedAt": null,
+        "createdAt": "2026-09-10T10:46:50.314Z",
+        "updatedAt": "2026-09-10T10:46:50.673Z",
+        "service": {
+          "id": "01a08500-8339-7660-9dc6-427fd12fc42b",
+          "name": "Brand Identity & Content Production",
+          "isActive": true
+        },
+        "createdBy": {
+          "id": "01a08500-82ff-73df-8c4e-94ce47dd30d0",
+          "name": "SkyLens Admin"
+        },
+        "_count": {
+          "campaignLeads": 0,
+          "generationJobs": 0
+        }
+      }
+    ],
+    "meta": {
+      "page": 1,
+      "pageSize": 25,
+      "total": 1,
+      "totalPages": 1,
+      "hasNext": false
+    }
+  },
+  "/leads": {
+    "data": [],
+    "meta": {
+      "page": 1,
+      "pageSize": 25,
+      "total": 0,
+      "totalPages": 0,
+      "hasNext": false
+    }
+  },
+  "/follow-ups": {
+    "data": []
+  },
+  "/budget": {
+    "data": {
+      "configured": true,
+      "month": "2026-09-01",
+      "currency": "USD",
+      "monthlyLimit": 300,
+      "hardLimit": 350,
+      "spent": 0.001438,
+      "remaining": 299.998562,
+      "utilisationPercent": 0,
+      "status": "ok"
+    }
+  },
+  "/budget/usage": {
+    "data": {
+      "month": "2026-09-01",
+      "totals": {
+        "calls": 4,
+        "inputTokens": 2485,
+        "outputTokens": 949,
+        "searchCalls": 0,
+        "tokenCost": 0.001438,
+        "searchCost": 0,
+        "totalCost": 0.001438
+      },
+      "byOperation": [
+        {
+          "operationType": "BRAIN_STRUCTURING",
+          "calls": 1,
+          "inputTokens": 1300,
+          "outputTokens": 419,
+          "searchCalls": 0,
+          "totalCost": 0.001438
+        },
+        {
+          "operationType": "COPILOT",
+          "calls": 1,
+          "inputTokens": 567,
+          "outputTokens": 350,
+          "searchCalls": 0,
+          "totalCost": 0
+        },
+        {
+          "operationType": "FEEDBACK_QUESTIONS",
+          "calls": 1,
+          "inputTokens": 317,
+          "outputTokens": 95,
+          "searchCalls": 0,
+          "totalCost": 0
+        },
+        {
+          "operationType": "FEEDBACK_CLASSIFICATION",
+          "calls": 1,
+          "inputTokens": 301,
+          "outputTokens": 85,
+          "searchCalls": 0,
+          "totalCost": 0
+        }
+      ]
+    }
+  },
+  "/budget/calculator": {
+    "data": {
+      "monthlyBudget": 300,
+      "qualityMode": "BALANCED",
+      "leadsPerMonth": 4285,
+      "leadsPerWeek": 986,
+      "leadsPerDay": 142,
+      "range": {
+        "low": 2571,
+        "high": 6000
+      },
+      "rate": {
+        "costPerLead": 0.07,
+        "secondsPerLead": 3,
+        "basis": "initial",
+        "sampleSize": 0,
+        "approximate": true
+      },
+      "currency": "USD",
+      "remainingThisMonth": 4285,
+      "per100Leads": {
+        "estimatedCost": 7,
+        "estimatedSeconds": 300
+      }
+    }
+  },
+  "/learning/summary": {
+    "data": {
+      "signals": {
+        "total": 0,
+        "last30Days": 0
+      },
+      "patterns": {
+        "newSignal": 0,
+        "emerging": 0,
+        "strong": 0,
+        "confirmed": 0
+      },
+      "decisions": {
+        "pendingAdminReview": 0,
+        "accepted": 0,
+        "ignored": 0
+      },
+      "thresholds": {
+        "EMERGING_PATTERN": {
+          "minSignals": 3,
+          "minConfidence": 0.4
+        },
+        "STRONG_PATTERN": {
+          "minSignals": 5,
+          "minConfidence": 0.6
+        },
+        "CONFIRMED_INSIGHT": {
+          "minSignals": 8,
+          "minConfidence": 0.7
+        }
+      }
+    }
+  },
+  "/learning/insights": {
+    "data": [],
+    "meta": {
+      "page": 1,
+      "pageSize": 25,
+      "total": 0,
+      "totalPages": 0,
+      "hasNext": false
+    }
+  },
+  "/dashboard": {
+    "data": {
+      "range": {
+        "from": null,
+        "to": null,
+        "campaignId": null,
+        "includesSimulated": false
+      },
+      "generation": {
+        "leadsGenerated": 0,
+        "qualified": 0,
+        "review": 0,
+        "lowPriority": 0,
+        "verified": 0,
+        "partiallyVerified": 0,
+        "needsReview": 0,
+        "averageScore": null,
+        "highestScore": null,
+        "lowestScore": null,
+        "generationTime": {
+          "jobsMeasured": 0,
+          "averageSecondsPer100Leads": null,
+          "averageFirstLeadSeconds": null,
+          "target": {
+            "leads": 100,
+            "minSeconds": 180,
+            "maxSeconds": 420
+          },
+          "meetsTarget": null
+        }
+      },
+      "sales": {
+        "contacted": 0,
+        "outcomes": {
+          "won": 0,
+          "lost": 0,
+          "interested": 0,
+          "followUp": 0,
+          "notInterested": 0,
+          "wrongFit": 0,
+          "existingProvider": 0,
+          "noAnswer": 0,
+          "couldNotReach": 0
+        },
+        "overdueFollowUps": 0,
+        "rates": {
+          "won": {
+            "value": null,
+            "numerator": 0,
+            "denominator": 0
+          },
+          "interested": {
+            "value": null,
+            "numerator": 0,
+            "denominator": 0
+          },
+          "followUp": {
+            "value": null,
+            "numerator": 0,
+            "denominator": 0
+          }
+        }
+      },
+      "quality": {
+        "salesValidatedLeadAccuracy": {
+          "value": null,
+          "numerator": 0,
+          "denominator": 0
+        },
+        "target": 0.75,
+        "meetsTarget": null,
+        "wrongFitRate": {
+          "value": null,
+          "numerator": 0,
+          "denominator": 0
+        },
+        "verificationRate": {
+          "value": null,
+          "numerator": 0,
+          "denominator": 0
+        },
+        "contactabilityRate": {
+          "value": null,
+          "numerator": 0,
+          "denominator": 0
+        },
+        "decisionMakerFoundRate": {
+          "value": null,
+          "numerator": 0,
+          "denominator": 0
+        }
+      },
+      "learning": {
+        "newSignals": 0,
+        "totalSignals": 0,
+        "emergingPatterns": 0,
+        "strongPatterns": 0,
+        "confirmedInsights": 0,
+        "pendingAdminReview": 0,
+        "acceptedRules": 0,
+        "ignoredPatterns": 0
+      },
+      "aiUsage": {
+        "monthlySpend": 0.001438,
+        "monthlyLimit": 300,
+        "remainingBudget": 299.998562,
+        "currency": "USD",
+        "budgetConfigured": true,
+        "budgetStatus": "ok",
+        "periodCost": 0.001438,
+        "averageCostPerCompletedLead": null,
+        "completedLeads": 0,
+        "calls": 4,
+        "tokenCost": 0.001438,
+        "searchCost": 0,
+        "inputTokens": 2485,
+        "outputTokens": 949,
+        "searchCalls": 0
+      }
+    }
+  },
+  "/dashboard/accuracy": {
+    "data": {
+      "salesValidatedLeadAccuracy": {
+        "value": null,
+        "numerator": 0,
+        "denominator": 0
+      },
+      "target": 0.75,
+      "meetsTarget": null,
+      "wrongFitRate": {
+        "value": null,
+        "numerator": 0,
+        "denominator": 0
+      },
+      "breakdown": {
+        "aiQualified": 0,
+        "reviewedForFit": 0,
+        "notYetReviewed": 0,
+        "confirmedSuitable": 0,
+        "confirmedWrongFit": 0
+      },
+      "definition": "Suitable AI-qualified leads divided by AI-qualified leads reviewed for fit. Leads nobody has reviewed are excluded from the denominator; a lead nobody could reach was never reviewed."
+    }
+  }
+}

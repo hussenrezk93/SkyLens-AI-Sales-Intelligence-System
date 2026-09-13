@@ -25,6 +25,17 @@ export interface DiscoveryQuery {
   serviceProblem: string | null;
   /** Search terms derived from the Company Brain (FR-DD-01). */
   brainTerms: string[];
+  /**
+   * The campaign's goal, in the words of whoever set it up. Often the clearest
+   * statement of intent there is: a campaign with industry "food" and the goal
+   * "restaurants that need an agency to become famous" wants restaurants, not
+   * the food manufacturers a bare "food" search returns.
+   */
+  goal?: string | null;
+  /** Second, wider pass after a run came up short (DISCOVERY_AUTO_WIDEN). */
+  widen?: boolean;
+  /** What earlier runs and the sales team taught (see discovery-memory.ts). */
+  memory?: import('../discovery-memory.js').DiscoveryMemory;
   /** How many candidates this call should try to return. */
   limit: number;
 }
@@ -68,6 +79,17 @@ export interface DiscoveryResult {
   searchCalls: number;
   /** What was actually asked, kept for the auditable Source Run (BRD 17). */
   requestPayload: Record<string, unknown>;
+  /**
+   * Model spend, for a driver that calls a model itself. The job records it
+   * against the budget (BR-15); a driver with no model cost leaves it out.
+   */
+  usage?: {
+    provider: string;
+    model: string;
+    inputTokens: number;
+    outputTokens: number;
+    durationMs: number;
+  };
 }
 
 export interface SourceDriver {

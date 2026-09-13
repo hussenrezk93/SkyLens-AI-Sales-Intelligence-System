@@ -78,3 +78,44 @@ describe('token pricing', () => {
     assert.ok(cost < 0.01);
   });
 });
+
+describe('gemini pricing', () => {
+  test('the shipped Gemini rates match the published paid-tier list prices', () => {
+    // Verified 2026-09-11 against ai.google.dev/gemini-api/docs/pricing.
+    const expected: Array<[string, number, number]> = [
+      ['gemini-2.5-pro', 1.25, 10],
+      ['gemini-2.5-flash', 0.3, 2.5],
+      ['gemini-2.5-flash-lite', 0.1, 0.4],
+      ['gemini-3.1-pro-preview', 2, 12],
+    ];
+
+    for (const [model, input, output] of expected) {
+      assert.deepEqual(rateFor(model), { input, output }, model);
+    }
+  });
+
+  test('the 3.x flash promotional rate is recorded as published', () => {
+    // $0.75/$3.75 holds through 31 December 2026 and doubles on 1 January 2027.
+    // The assertion is here so the table gets revisited rather than drifting.
+    for (const model of ['gemini-3.6-flash', 'gemini-3.7-flash', 'gemini-3.8-flash']) {
+      assert.deepEqual(rateFor(model), { input: 0.75, output: 3.75 }, model);
+    }
+  });
+
+  test('both Gemini defaults are priced, so spend is never recorded as zero', () => {
+    // The model the provider falls back to when AI_MODEL_* are unset. If a
+    // default ever lands on an unpriced name, every call records $0 and the
+    // budget cap stops being a cap.
+    assert.ok(hasKnownPricing('gemini-3.5-flash-lite'));
+  });
+
+  test('the -latest aliases are deliberately unpriced', () => {
+    // They point at a different model over time, so any rate here would be a
+    // guess with a shelf life. Unpriced means the warning fires and the
+    // operator sets AI_PRICING_JSON — rather than spend silently reading zero,
+    // which is what a live run showed these aliases doing.
+    for (const alias of ['gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-pro-latest']) {
+      assert.equal(hasKnownPricing(alias), false, alias);
+    }
+  });
+});

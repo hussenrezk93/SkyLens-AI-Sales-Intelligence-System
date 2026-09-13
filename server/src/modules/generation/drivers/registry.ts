@@ -1,59 +1,36 @@
-import { env, isProduction } from '../../../config/env.js';
-import { childLogger } from '../../../core/logger.js';
+import { env, isTest } from '../../../config/env.js';
 import { unprocessable } from '../../../core/errors.js';
+import { GeminiSearchDriver } from './gemini-search.js';
+import { QwenSearchDriver } from './qwen-search.js';
+import { OsmPlacesDriver } from './osm-places.js';
 import { SimulationDriver } from './simulation.js';
 import type { SourceDriver } from './types.js';
 import type { ConnectorProvider } from '../../../generated/prisma/enums.js';
 
-/**
- * Maps a connector's provider to the driver that runs it.
- *
- * Registering a real driver is the whole extension point: implement
- * `SourceDriver`, add it to `REAL_DRIVERS`, and the pipeline uses it with no
- * other change. Until then every provider falls through to the simulation
- * driver, which is refused in production unless explicitly allowed.
- */
+/** The engine behind WEB_SEARCH - see DISCOVERY_PROVIDER. */
+export const discoveryEngine = (): 'qwen' | 'gemini' => env.DISCOVERY_PROVIDER ?? (env.QWEN_API_KEY ? 'qwen' : 'gemini');
 
-const log = childLogger('source-drivers');
-
-/**
- * Real drivers, by provider. Empty by design: BRD section 16 leaves the choice
- * of connectors and their APIs to technical design, and guessing an API here
- * would be worse than leaving the seam visible.
- */
-const REAL_DRIVERS = new Map<ConnectorProvider, () => SourceDriver>();
-
-let warnedAboutSimulation = false;
+/** Live source drivers available to development and production. */
+const REAL_DRIVERS = new Map<ConnectorProvider, () => SourceDriver>([
+  ['WEB_SEARCH', () => (discoveryEngine() === 'qwen' ? new QwenSearchDriver() : new GeminiSearchDriver())],
+  // Businesses that are on the map, alongside the ones a model recalls.
+  ['MAPS_BUSINESS_DATABASE', () => new OsmPlacesDriver()],
+]);
 
 /**
- * Resolves the driver for a provider.
- *
- * Throws rather than silently simulating when simulation is not permitted —
- * quietly returning fabricated businesses in production is the exact failure
- * BR-05 exists to prevent.
+ * Resolves a source driver. Simulation is a deterministic test fixture only;
+ * a development or production run can never fall back to fabricated leads.
  */
 export function driverFor(provider: ConnectorProvider): SourceDriver {
+  if (isTest) return new SimulationDriver(provider);
+
   const real = REAL_DRIVERS.get(provider);
   if (real) return real();
 
-  if (isProduction && !env.ALLOW_SIMULATED_DISCOVERY) {
-    throw unprocessable(
-      `No real source driver is configured for ${provider}. Configure one, or set ` +
-        'ALLOW_SIMULATED_DISCOVERY=true to accept clearly-labelled simulated results.',
-      { messageAr: 'لا يوجد مصدر بحث حقيقي مهيأ لهذا النوع' },
-    );
-  }
-
-  if (!warnedAboutSimulation) {
-    warnedAboutSimulation = true;
-    log.warn(
-      'No real source drivers are registered. Discovery will return SIMULATED companies, ' +
-        'labelled as such on every row. Do not treat them as real businesses.',
-    );
-  }
-
-  return new SimulationDriver(provider);
+  throw unprocessable(`No live source driver is configured for ${provider}.`, {
+    messageAr: 'لا يوجد مصدر بحث حقيقي مهيأ لهذا النوع',
+  });
 }
 
-/** True while nothing but simulated discovery is available. */
-export const discoveryIsSimulated = (): boolean => REAL_DRIVERS.size === 0;
+/** True only in the test runtime, where unsupported connectors use fixtures. */
+export const discoveryIsSimulated = (): boolean => isTest;

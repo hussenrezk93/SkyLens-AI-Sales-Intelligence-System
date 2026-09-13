@@ -80,8 +80,366 @@ const structureBrain: Handler = request => {
   };
 };
 
+
+/**
+ * BRD 7.10 — a simulated Sales Copilot.
+ *
+ * Every line it writes is assembled from the evidence and the seller's own
+ * profile, never from anything it made up. That is not politeness: this output
+ * is read aloud to a real prospect, so an invented "I saw you opened a second
+ * branch" would be the seller telling a stranger something untrue about their
+ * own business (BR-05, BRD 12).
+ */
+const salesCopilot: Handler = request => {
+  const input = asRecord(request.input);
+  const prospect = asRecord(input.prospect);
+  const service = asRecord(input.service);
+  const seller = asRecord(input.seller);
+  const priorContact = asRecord(input.priorContact);
+
+  const evidence = Array.isArray(input.evidence) ? input.evidence.map(asRecord) : [];
+  const claims = evidence
+    .map(item => item.claim)
+    .filter((claim): claim is string => typeof claim === 'string');
+
+  const company = typeof prospect.companyName === 'string' ? prospect.companyName : 'this company';
+  const serviceName = typeof service.name === 'string' ? service.name : 'our service';
+  const problem = typeof service.problemSolved === 'string' ? service.problemSolved : null;
+
+  const opening = priorContact.outcome
+    ? `We spoke with ${company} before — the conversation ended as "${String(priorContact.outcome)
+        .replace(/_/g, ' ')
+        .toLowerCase()}". Reaching out again about ${serviceName}, since circumstances may have changed since then.`
+    : claims.length > 0
+      ? `Reaching out to ${company} after noticing: ${claims[0]}. We work on ${serviceName}${
+          problem ? `, specifically where ${problem.toLowerCase()}` : ''
+        }.`
+      : `Reaching out to ${company} about ${serviceName}. We have limited public information so far, so the first call is about understanding whether this is even relevant.`;
+
+  // Questions test what the evidence suggests rather than asserting it.
+  const questions = claims.length > 0
+    ? [
+        `How is ${company} handling ${problem ? problem.toLowerCase() : 'this area'} today?`,
+        `We noticed ${claims[0]?.toLowerCase()} — is that changing anything on your side?`,
+        'Who else would need to be part of a conversation like this?',
+      ]
+    : [
+        `How does ${company} currently approach ${problem ? problem.toLowerCase() : 'this area'}?`,
+        'What would have to be true for this to be worth your time?',
+        'Who owns this decision internally?',
+      ];
+
+  const painPoints = claims.slice(0, 3).map(claim => ({
+    point: problem ? `May be feeling the cost of ${problem.toLowerCase()}` : 'May have an unmet need in this area',
+    rationale: `Inferred from public evidence: ${claim}`,
+  }));
+
+  const sellerObjections = Array.isArray(seller.commonObjections) ? seller.commonObjections.map(asRecord) : [];
+  const objections = sellerObjections.slice(0, 3).map(item => ({
+    objection: typeof item.objection === 'string' ? item.objection : 'Not the right time',
+    guidance:
+      typeof item.guidance === 'string'
+        ? item.guidance
+        : 'Ask what would need to change for the timing to work, and agree when to revisit.',
+  }));
+
+  return {
+    suggestedOpening: opening.slice(0, 1500),
+    discoveryQuestions: questions,
+    possiblePainPoints:
+      painPoints.length > 0
+        ? painPoints
+        : [
+            {
+              point: 'Unknown — not enough public evidence to form a hypothesis',
+              rationale: 'No sourced claims were gathered for this lead, so any pain point would be a guess.',
+            },
+          ],
+    likelyObjections:
+      objections.length > 0
+        ? objections
+        : [
+            {
+              objection: 'We already have this covered',
+              guidance: 'Ask what is covered and what is not, and offer to help only with the gap.',
+            },
+          ],
+  };
+};
+
+
+/**
+ * BRD 7.12 — a simulated Adaptive Feedback Agent.
+ *
+ * The plan genuinely varies by outcome, because that variation *is* the feature
+ * under test: an unanswered call must produce contact-quality questions and
+ * nothing about price, and Wrong Fit must end up asking what did not fit.
+ */
+const feedbackQuestions: Handler = request => {
+  const input = asRecord(request.input);
+  const outcome = asRecord(input.outcome);
+  const type = typeof outcome.type === 'string' ? outcome.type : 'OTHER';
+  const alreadyExplained = Boolean(outcome.reasonAlreadyGiven ?? outcome.noteAlreadyWritten);
+
+  type Question = { text: string; type: string; options: string[]; purpose: string };
+
+  const plans: Record<string, Question[]> = {
+    // No conversation happened, so nothing about price or objections.
+    NO_ANSWER: [
+      { text: 'How many times have you tried to reach them?', type: 'SINGLE_CHOICE', options: ['Once', '2-3 times', 'More than 3 times'], purpose: 'attempt count' },
+      { text: 'Did the contact details look valid?', type: 'SINGLE_CHOICE', options: ['Yes', 'Number unreachable', 'Email bounced', 'Not sure'], purpose: 'contact quality' },
+    ],
+    COULD_NOT_REACH: [
+      { text: 'What stopped you from reaching them?', type: 'SINGLE_CHOICE', options: ['Wrong number', 'Gatekeeper', 'No response to email', 'No usable contact at all'], purpose: 'contact quality' },
+      { text: 'Is there another channel worth trying?', type: 'FREE_TEXT', options: [], purpose: 'next step' },
+    ],
+    WON: [
+      { text: 'What was the real problem they wanted solved?', type: 'FREE_TEXT', options: [], purpose: 'pain point' },
+      { text: 'What made them decide now?', type: 'FREE_TEXT', options: [], purpose: 'timing' },
+    ],
+    INTERESTED: [
+      { text: 'What caught their interest?', type: 'FREE_TEXT', options: [], purpose: 'pain point' },
+      { text: 'Who else needs to be involved in the decision?', type: 'FREE_TEXT', options: [], purpose: 'decision maker' },
+    ],
+    EXISTING_PROVIDER: [
+      { text: 'How satisfied are they with their current provider?', type: 'SINGLE_CHOICE', options: ['Very satisfied', 'Satisfied', 'Some frustrations', 'Actively looking'], purpose: 'satisfaction' },
+      { text: 'When could this be revisited?', type: 'FREE_TEXT', options: [], purpose: 'reopen timing' },
+    ],
+    // BR-07 — Wrong Fit must end with an understandable reason.
+    WRONG_FIT: [
+      { text: 'What specifically did not fit?', type: 'SINGLE_CHOICE', options: ['Wrong industry', 'Company too small', 'Company too large', 'Wrong location', 'They do not buy this at all', 'Other'], purpose: 'root cause' },
+      { text: 'What should we have looked at to spot this earlier?', type: 'FREE_TEXT', options: [], purpose: 'targeting correction' },
+    ],
+    LOST: [
+      { text: 'What was the main reason?', type: 'SINGLE_CHOICE', options: ['Price', 'Timing', 'No need', 'Wrong fit', 'Existing provider', 'Other'], purpose: 'root cause' },
+      { text: 'Anything worth remembering for next time?', type: 'FREE_TEXT', options: [], purpose: 'context' },
+    ],
+    NOT_INTERESTED: [
+      { text: 'What was the main reason?', type: 'SINGLE_CHOICE', options: ['Price', 'Timing', 'No need', 'Wrong fit', 'Existing provider', 'Other'], purpose: 'root cause' },
+      { text: 'Anything worth remembering for next time?', type: 'FREE_TEXT', options: [], purpose: 'context' },
+    ],
+    FOLLOW_UP: [
+      { text: 'What has to happen before the next conversation?', type: 'FREE_TEXT', options: [], purpose: 'next step' },
+    ],
+  };
+
+  const questions = plans[type] ?? [
+    { text: 'What happened on this contact?', type: 'FREE_TEXT', options: [], purpose: 'context' },
+  ];
+
+  // BR-09 and BRD 7.12 — do not ask what the user has already told you.
+  const trimmed = alreadyExplained && questions.length > 1 ? questions.slice(0, 1) : questions;
+
+  return {
+    questions: trimmed,
+    rationale: `Simulated plan for ${type}${alreadyExplained ? ', shortened because a reason was already given' : ''}.`,
+  };
+};
+
+/**
+ * Turns the answers into a root cause and learning signals.
+ *
+ * Deliberately conservative: when the answers say "Other" or nothing much, it
+ * reports low confidence and asks for one clarification rather than picking the
+ * most plausible-sounding cause (BRD 10, BR-10).
+ */
+const feedbackClassification: Handler = request => {
+  const input = asRecord(request.input);
+  const outcome = asRecord(input.outcome);
+  const prospect = asRecord(input.prospect);
+  const type = typeof outcome.type === 'string' ? outcome.type : 'OTHER';
+
+  const answers = Array.isArray(input.answers) ? input.answers.map(asRecord) : [];
+  const text = answers
+    .map(answer => (typeof answer.answer === 'string' ? answer.answer : ''))
+    .join(' ')
+    .toLowerCase();
+
+  const note = typeof outcome.note === 'string' ? outcome.note.toLowerCase() : '';
+  const haystack = `${text} ${note}`;
+
+  const match = (...terms: string[]) => terms.some(term => haystack.includes(term));
+
+  let rootCause = 'OTHER';
+  let confidence = 0.35;
+
+  if (match('price', 'expensive', 'cost', 'budget')) {
+    rootCause = 'PRICE';
+    confidence = 0.8;
+  } else if (match('timing', 'later', 'next year', 'not now')) {
+    rootCause = 'TIMING';
+    confidence = 0.75;
+  } else if (match('provider', 'agency', 'supplier', 'already work')) {
+    rootCause = 'EXISTING_PROVIDER';
+    confidence = 0.8;
+  } else if (match('too small')) {
+    rootCause = 'COMPANY_TOO_SMALL';
+    confidence = 0.85;
+  } else if (match('too large', 'too big')) {
+    rootCause = 'COMPANY_TOO_LARGE';
+    confidence = 0.85;
+  } else if (match('wrong industry', 'industry')) {
+    rootCause = 'NOT_THE_RIGHT_INDUSTRY';
+    confidence = 0.8;
+  } else if (match('location', 'country', 'city')) {
+    rootCause = 'WRONG_LOCATION';
+    confidence = 0.75;
+  } else if (match('no need', 'do not buy', "don't buy", 'not relevant')) {
+    rootCause = 'NO_NEED';
+    confidence = 0.8;
+  } else if (match('wrong number', 'bounced', 'unreachable', 'gatekeeper', 'no usable contact')) {
+    rootCause = 'BAD_CONTACT_DETAILS';
+    confidence = 0.85;
+  }
+
+  const reasonRequired = input.reasonRequired === true;
+  const clarificationAvailable = input.clarificationAvailable === true;
+  const needsClarification = reasonRequired && confidence < 0.5 && clarificationAvailable;
+
+  const industry = typeof prospect.industry === 'string' ? prospect.industry : null;
+  const size = typeof prospect.size === 'string' ? prospect.size : null;
+
+  const signals: Array<{ signalType: string; subject: string; observation: string; confidence: number }> = [];
+
+  // An unanswered call says nothing about fit — only about the contact data.
+  if (type === 'NO_ANSWER' || type === 'COULD_NOT_REACH') {
+    signals.push({
+      signalType: 'CONTACT_QUALITY',
+      subject: industry ? `industry:${industry.toLowerCase()}` : 'contact:general',
+      observation: 'Could not reach this prospect on the details we found.',
+      confidence: Math.min(confidence, 0.6),
+    });
+  } else if (type === 'WRONG_FIT') {
+    if (industry && rootCause === 'NOT_THE_RIGHT_INDUSTRY') {
+      signals.push({
+        signalType: 'ICP_ADJUSTMENT',
+        subject: `industry:${industry.toLowerCase()}`,
+        observation: `Marked Wrong Fit on industry: ${industry}.`,
+        confidence,
+      });
+    }
+    if (size && (rootCause === 'COMPANY_TOO_SMALL' || rootCause === 'COMPANY_TOO_LARGE')) {
+      signals.push({
+        signalType: 'ICP_ADJUSTMENT',
+        subject: `size:${size}`,
+        observation: `Marked Wrong Fit on company size: ${size}.`,
+        confidence,
+      });
+    }
+    signals.push({
+      signalType: 'WRONG_FIT_REASON',
+      subject: `reason:${rootCause.toLowerCase()}`,
+      observation: 'Sales confirmed this lead was not a fit.',
+      confidence,
+    });
+  } else if (type === 'WON' || type === 'INTERESTED') {
+    signals.push({
+      signalType: 'WIN_DRIVER',
+      subject: industry ? `industry:${industry.toLowerCase()}` : 'segment:unknown',
+      observation: type === 'WON' ? 'Closed successfully.' : 'Showed genuine interest.',
+      confidence: Math.max(confidence, 0.6),
+    });
+  } else if (type === 'LOST' || type === 'NOT_INTERESTED') {
+    signals.push({
+      signalType: rootCause === 'PRICE' ? 'PRICE_SENSITIVITY' : 'LOSS_DRIVER',
+      subject: `reason:${rootCause.toLowerCase()}`,
+      observation: 'Lost after contact.',
+      confidence,
+    });
+  } else if (type === 'EXISTING_PROVIDER') {
+    signals.push({
+      signalType: 'EXISTING_PROVIDER',
+      subject: industry ? `industry:${industry.toLowerCase()}` : 'segment:unknown',
+      observation: 'Already served by another provider.',
+      confidence,
+    });
+  }
+
+  return {
+    rootCause,
+    summary:
+      confidence >= 0.5
+        ? `Simulated reading of the answers: the main cause looks like ${rootCause.replace(/_/g, ' ').toLowerCase()}.`
+        : 'The answers do not clearly establish a cause. Recorded with low confidence rather than guessing.',
+    confidence,
+    signals: needsClarification ? [] : signals,
+    needsClarification,
+    ...(needsClarification
+      ? { clarificationQuestion: 'In your own words, what was the single biggest reason this did not work out?' }
+      : {}),
+  };
+};
+
+
+/**
+ * BRD 7.13 — a simulated pattern summariser.
+ *
+ * Proposes a change only where the signal type actually justifies one. The
+ * contact-quality case is the interesting one: nobody answering the phone says
+ * something about the data we found, not about whether the segment is worth
+ * selling to, so it must never propose an exclusion.
+ */
+const learningSummary: Handler = request => {
+  const input = asRecord(request.input);
+  const signalType = typeof input.signalType === 'string' ? input.signalType : 'OTHER';
+  const dimension = typeof input.dimension === 'string' ? input.dimension : 'other';
+  const value = typeof input.value === 'string' ? input.value : 'unknown';
+  const count = typeof input.signalCount === 'number' ? input.signalCount : 0;
+  const confidence = typeof input.averageConfidence === 'number' ? input.averageConfidence : 0;
+
+  const sample = `Based on ${count} signal(s) at ${(confidence * 100).toFixed(0)}% average confidence.`;
+
+  // Contact-quality problems are a data issue, never a reason to drop a segment.
+  if (signalType === 'CONTACT_QUALITY') {
+    return {
+      summary: `Contact details for ${dimension} "${value}" repeatedly failed to reach anyone. ${sample}`,
+      proposedRule: null,
+      reasoning:
+        'This is a data-quality problem, not evidence about fit. Excluding the segment would discard businesses nobody has actually spoken to.',
+    };
+  }
+
+  if (signalType === 'ICP_ADJUSTMENT' || signalType === 'WRONG_FIT_REASON') {
+    return {
+      summary: `Sales repeatedly marked ${dimension} "${value}" as a wrong fit. ${sample}`,
+      proposedRule: {
+        action: count >= 8 ? 'EXCLUDE' : 'DEPRIORITISE',
+        dimension,
+        value,
+        weightDelta: count >= 8 ? 0 : -0.3,
+        note: `Derived from ${count} wrong-fit signals.`,
+      },
+      reasoning: 'The signals consistently point at the same targeting dimension.',
+    };
+  }
+
+  if (signalType === 'WIN_DRIVER') {
+    return {
+      summary: `${dimension} "${value}" converts noticeably better than average. ${sample}`,
+      proposedRule: {
+        action: 'PRIORITISE',
+        dimension,
+        value,
+        weightDelta: 0.2,
+        note: `Derived from ${count} positive outcomes.`,
+      },
+      reasoning: 'Repeated wins in the same segment are worth weighting towards.',
+    };
+  }
+
+  return {
+    summary: `${count} signal(s) about ${dimension} "${value}". ${sample}`,
+    proposedRule: null,
+    reasoning: 'These signals do not clearly justify changing search or scoring.',
+  };
+};
+
 const handlers: Partial<Record<AiOperationType, Handler>> = {
   BRAIN_STRUCTURING: structureBrain,
+  COPILOT: salesCopilot,
+  FEEDBACK_QUESTIONS: feedbackQuestions,
+  FEEDBACK_CLASSIFICATION: feedbackClassification,
+  LEARNING_AGGREGATION: learningSummary,
 };
 
 /** Rough token estimate — enough for realistic usage rows at zero cost. */

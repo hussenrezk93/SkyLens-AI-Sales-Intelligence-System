@@ -70,6 +70,64 @@ function fieldFor(candidate: DiscoveredCandidate, dimension: string): string {
   }
 }
 
+/** Arabic-Indic digits, which an Arabic-language brain or source may well use. */
+const westernDigits = (text: string): string => text.replace(/[٠-٩]/g, digit => String(digit.charCodeAt(0) - 0x0660));
+
+/**
+ * Reads a size-like field as a numeric range.
+ *
+ * Sizes in this product are bands — "11-50", "51-200", "500+" — not single
+ * numbers, so `Number(field)` is NaN for nearly every real lead. Returns null
+ * for anything that is not a number or a band, rather than guessing.
+ */
+function numericRange(text: string): { low: number; high: number } | null {
+  const clean = westernDigits(text).replace(/,/g, '').trim();
+
+  const band = /^(\d+(?:\.\d+)?)\s*[-–—]\s*(\d+(?:\.\d+)?)/.exec(clean);
+  if (band) return { low: Number(band[1]), high: Number(band[2]) };
+
+  const open = /^(\d+(?:\.\d+)?)\s*\+/.exec(clean);
+  if (open) return { low: Number(open[1]), high: Number.POSITIVE_INFINITY };
+
+  const single = /^(\d+(?:\.\d+)?)$/.exec(clean);
+  if (single) return { low: Number(single[1]), high: Number(single[1]) };
+
+  return null;
+}
+
+/**
+ * gte / lte against a band.
+ *
+ * The version this replaces compared `Number(field)` and returned false when
+ * that was NaN, so a Good Fit rule such as "size gte 50" counted as missed for
+ * every lead whose size was a band — which is every lead — and quietly pulled
+ * Customer Fit down across the board. A band is decided only when it sits
+ * wholly on one side of the threshold: 51-200 is at least 50, 1-10 is not, and
+ * 11-50 against a threshold of 20 cannot be told either way, so it is unknown
+ * rather than a mismatch (BR-05).
+ */
+function compareNumeric(field: string, operator: 'gte' | 'lte', values: unknown[]): boolean | null {
+  const range = numericRange(field);
+  const thresholds = values.map(value => Number(westernDigits(String(value)))).filter(Number.isFinite);
+
+  if (!range || thresholds.length === 0) return null;
+
+  const verdicts = thresholds.map(threshold => {
+    if (operator === 'gte') {
+      if (range.low >= threshold) return true;
+      if (range.high < threshold) return false;
+      return null;
+    }
+    if (range.high <= threshold) return true;
+    if (range.low > threshold) return false;
+    return null;
+  });
+
+  if (verdicts.includes(true)) return true;
+  if (verdicts.every(verdict => verdict === false)) return false;
+  return null;
+}
+
 function ruleMatches(candidate: DiscoveredCandidate, rule: FitRule): boolean | null {
   const field = fieldFor(candidate, rule.dimension);
 
@@ -82,6 +140,9 @@ function ruleMatches(candidate: DiscoveredCandidate, rule: FitRule): boolean | n
       return !includesAny(field, rule.values);
     case 'equals':
       return rule.values.some(value => lower(value) === field);
+    case 'gte':
+    case 'lte':
+      return compareNumeric(field, rule.operator, rule.values);
     case 'contains':
     case 'in':
     default:
@@ -114,7 +175,9 @@ function assessCustomerFit(candidate: DiscoveredCandidate, context: AssessmentCo
   }
 
   for (const rule of context.outScopeRules) {
-    if (ruleMatches(candidate, rule) === true) excluded.push(rule.dimension);
+    if (ruleMatches(candidate, rule) === true) {
+      excluded.push(rule.reason?.trim() ? `${rule.dimension} — ${rule.reason.trim()}` : rule.dimension);
+    }
   }
 
   // An exclusion rule is decisive: the tenant has said this is not their
@@ -139,20 +202,73 @@ function assessNeed(candidate: DiscoveredCandidate) {
   return { value: Math.min(1, strength / 2), signals };
 }
 
-/** BRD 7.6 Campaign / Location Fit — match against the campaign's targeting. */
+/**
+ * BRD 7.6 Campaign / Location Fit — match against the campaign's targeting.
+ *
+ * Scored as the weighted share of matched dimensions among those that can
+ * actually be tested, which two rules decide:
+ *
+ *   A dimension the campaign did not target says nothing about this candidate.
+ *   A dimension the source left blank is unknown, not a mismatch — the same
+ *   rule `ruleMatches` already applies to the Company Brain, and for the same
+ *   reason: scoring silence as a negative fact punishes a lead for what the
+ *   connector failed to return, which is BR-05 read backwards.
+ *
+ * The version this replaces got both wrong. It compared an empty field against
+ * the targets, `includesAny('', [...])` returned false, and a candidate whose
+ * industry the source never reported lost the full 0.45 — the largest single
+ * deduction in the factor — for a fact nobody had established. It also handed
+ * out size's 0.1 for free whenever no size was targeted, so specifying sizes
+ * could only ever cost a campaign points.
+ *
+ * A genuine mismatch still costs, and should: if the campaign asked for 11-50
+ * and the company has 400 staff, it fits the targeting less well. What no
+ * longer costs anything is silence.
+ */
 function assessCampaignFit(candidate: DiscoveredCandidate, context: AssessmentContext) {
   const { industries, locations, companySizes } = context.target;
 
-  const industryMatch = industries.length === 0 || includesAny(lower(candidate.industry), industries);
-  const locationMatch = locations.length === 0 || includesAny(lower(candidate.location), locations);
-  const sizeMatch = companySizes.length === 0 ? null : includesAny(lower(candidate.size), companySizes);
-
   // Industry and location are what the campaign was defined by; size was
   // optional in FR-CA-02, so it carries less.
-  let value = (industryMatch ? 0.45 : 0) + (locationMatch ? 0.45 : 0);
-  value += sizeMatch === null ? 0.1 : sizeMatch ? 0.1 : 0;
+  const dimensions = [
+    { key: 'industry', weight: 0.45, targets: industries, field: lower(candidate.industry) },
+    { key: 'location', weight: 0.45, targets: locations, field: lower(candidate.location) },
+    { key: 'size', weight: 0.1, targets: companySizes, field: lower(candidate.size) },
+  ] as const;
 
-  return { value, industryMatch, locationMatch, sizeMatch };
+  const verdicts: { industry: boolean | null; location: boolean | null; size: boolean | null } = {
+    industry: null,
+    location: null,
+    size: null,
+  };
+  let testable = 0;
+  let matched = 0;
+
+  for (const dimension of dimensions) {
+    if (dimension.targets.length === 0) continue;
+    if (dimension.field.length === 0) continue;
+
+    const hit = includesAny(dimension.field, dimension.targets);
+    verdicts[dimension.key] = hit;
+    testable += dimension.weight;
+    if (hit) matched += dimension.weight;
+  }
+
+  // Two different kinds of "nothing to compare", which must not score alike.
+  //
+  // A campaign that targeted nothing is satisfied by anyone, so every candidate
+  // matches it completely. A campaign that targeted something the source never
+  // reported is unproven — not satisfied, not failed — so it sits at the
+  // midpoint, the same answer assessCustomerFit gives when no rule applies.
+  const targetedAnything = dimensions.some(dimension => dimension.targets.length > 0);
+  const value = !targetedAnything ? 1 : testable === 0 ? 0.5 : matched / testable;
+
+  return {
+    value,
+    industryMatch: verdicts.industry,
+    locationMatch: verdicts.location,
+    sizeMatch: verdicts.size,
+  };
 }
 
 /**

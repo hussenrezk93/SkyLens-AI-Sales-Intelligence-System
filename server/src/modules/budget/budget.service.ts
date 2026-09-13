@@ -6,7 +6,9 @@ import type { QualityMode } from '../../generated/prisma/enums.js';
 import type { UpsertBudgetInput } from './budget.schemas.js';
 
 /**
- * Monthly AI budget, spend tracking and cap enforcement (BRD 7.15, BR-15).
+ * Monthly AI budget, spend tracking and cap enforcement
+ * (BRD 7.15; BR-15; AC-15 — usage is recorded, a known cap is never passed,
+ * and the calculator prefers real history over the seeded assumption).
  *
  * Two ceilings, because the BRD describes two different things:
  *

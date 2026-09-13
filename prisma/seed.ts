@@ -18,6 +18,20 @@ if (!connectionString) {
   throw new Error('DATABASE_URL is not set. Copy .env.example to .env before seeding.');
 }
 
+/**
+ * This seed writes demo data — a fictional tenant, sample services, a budget.
+ * That is useful in development and actively harmful in production, where
+ * invented rows survive into reports and nobody remembers they were seeded.
+ *
+ * Use `npm run db:bootstrap` for a real deployment: it creates one tenant and
+ * one admin from environment variables, and nothing else.
+ */
+if (process.env.NODE_ENV === 'production') {
+  throw new Error(
+    'Refusing to seed demo data into a production database. Use `npm run db:bootstrap` instead.',
+  );
+}
+
 const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
 
 /**
@@ -198,11 +212,16 @@ async function main(): Promise<void> {
   // company_id is NULL: these are platform-level connectors any tenant may
   // enable on a campaign. Credentials live in configuration, never inline.
   const connectors = [
-    { name: 'Web Search', provider: 'WEB_SEARCH' as const, config: { rateLimitPerMinute: 60, maxResultsPerQuery: 20 } },
-    { name: 'Company Website Reader', provider: 'COMPANY_WEBSITE' as const, config: { rateLimitPerMinute: 30, respectRobotsTxt: true } },
-    { name: 'Business Directories', provider: 'BUSINESS_DIRECTORY' as const, config: { rateLimitPerMinute: 20 } },
-    { name: 'Maps & Business Database', provider: 'MAPS_BUSINESS_DATABASE' as const, config: { rateLimitPerMinute: 30 } },
-    { name: 'Public Business API', provider: 'PUBLIC_BUSINESS_API' as const, config: { rateLimitPerMinute: 20 } },
+    {
+      name: 'Web Search',
+      provider: 'WEB_SEARCH' as const,
+      config: { maxResultsPerQuery: 10, maxResultsPerRun: 50, maxSearchCalls: 5 },
+    },
+    {
+      name: 'Maps & Business Database',
+      provider: 'MAPS_BUSINESS_DATABASE' as const,
+      config: { maxResultsPerRun: 50 },
+    },
   ];
 
   for (const connector of connectors) {

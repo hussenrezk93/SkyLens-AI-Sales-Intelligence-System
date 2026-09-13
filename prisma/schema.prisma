@@ -453,7 +453,8 @@ model Campaign {
   id              String         @id @default(uuid(7)) @map("campaign_id")
   companyId       String         @map("company_id")
   serviceId       String         @map("service_id")
-  createdByUserId String         @map("created_by_user_id")
+  /// Nullable so a campaign survives the removal of the account that created it.
+  createdByUserId String?        @map("created_by_user_id")
   name            String         @db.VarChar(200)
   goal            String?        @db.Text
   targetType      TargetType     @default(B2B) @map("target_type")
@@ -470,8 +471,11 @@ model Campaign {
   updatedAt       DateTime       @updatedAt @map("updated_at")
 
   company        Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  service        Service          @relation(fields: [serviceId], references: [id], onDelete: Restrict)
-  createdBy      User             @relation("CampaignCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  /// Cascade only ever fires when the whole tenant is deleted: a service is
+  /// retired (isActive = false), never removed, precisely because FR-CB-02 ties
+  /// each campaign to exactly one service.
+  service        Service          @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  createdBy      User?            @relation("CampaignCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
   sources        CampaignSource[]
   campaignLeads  CampaignLead[]
   generationJobs GenerationJob[]
@@ -603,6 +607,14 @@ model CampaignLead {
   weakSignals         Json                @default("[]") @map("weak_signals_json")
   /// Which accepted learning rules influenced this lead (BRD 11, Explainability).
   appliedRuleIds      Json                @default("[]") @map("applied_rule_ids_json")
+
+  // --- Sales Copilot (BRD 7.10) -------------------------------------------
+  /// The generated opening, discovery questions, pain points and objections.
+  /// Cached because every regeneration is a paid AI call (BRD 7.15), and
+  /// opening the same lead twice must not cost twice.
+  copilotJson         Json?               @map("copilot_json")
+  copilotGeneratedAt  DateTime?           @map("copilot_generated_at")
+  copilotModel        String?             @map("copilot_model") @db.VarChar(120)
 
   pipelineStage       GenerationStage     @default(QUEUED) @map("pipeline_stage")
   /// BR-05 — true when this lead came from the simulation driver rather than a
@@ -786,7 +798,9 @@ model SourceRun {
 model SalesOutcome {
   id             String      @id @default(uuid(7)) @map("outcome_id")
   campaignLeadId String      @map("campaign_lead_id")
-  userId         String      @map("user_id")
+  /// Nullable so an audit record outlives the account that wrote it, the same
+  /// way the ERD already models `lead_history.user_id`. Always set on create.
+  userId         String?     @map("user_id")
   outcomeType    OutcomeType @map("outcome_type")
   reasonCode     ReasonCode? @map("reason_code")
   /// Written by the user, stored exactly as typed — never rewritten (BR-07).
@@ -797,7 +811,9 @@ model SalesOutcome {
   updatedAt      DateTime    @updatedAt @map("updated_at")
 
   campaignLead    CampaignLead     @relation(fields: [campaignLeadId], references: [id], onDelete: Cascade)
-  user            User             @relation(fields: [userId], references: [id], onDelete: Restrict)
+  /// SetNull, not Restrict: the outcome is the business fact worth keeping, and
+  /// Restrict here made a tenant with any recorded outcome undeletable.
+  user            User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
   feedbackSession FeedbackSession?
 
   @@index([campaignLeadId, createdAt])
@@ -812,7 +828,8 @@ model SalesOutcome {
 model FeedbackSession {
   id            String                @id @default(uuid(7)) @map("session_id")
   outcomeId     String                @unique @map("outcome_id")
-  userId        String                @map("user_id")
+  /// Nullable for the same reason as SalesOutcome.userId.
+  userId        String?               @map("user_id")
   status        FeedbackSessionStatus @default(PENDING)
   /// The agent's structured read of the conversation: root cause, confidence,
   /// and which signals it intends to emit.
@@ -823,7 +840,7 @@ model FeedbackSession {
   completedAt   DateTime?             @map("completed_at")
 
   outcome SalesOutcome     @relation(fields: [outcomeId], references: [id], onDelete: Cascade)
-  user    User             @relation(fields: [userId], references: [id], onDelete: Restrict)
+  user    User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
   answers FeedbackAnswer[]
 
   @@index([userId, status])

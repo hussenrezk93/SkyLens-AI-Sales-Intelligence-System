@@ -64,8 +64,10 @@ Two values must be filled in before the API will start doing useful work:
 | `DATABASE_URL` | `postgresql://skylens:PASSWORD@127.0.0.1:5432/skylens_sales?schema=public` |
 | `JWT_SECRET` | `node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"` |
 
-`AI_PROVIDER` defaults to `mock`, so no AI key is needed to run the project — see
-[AI provider](#ai-provider).
+Running the app needs a Gemini key: set `AI_PROVIDER=gemini` and `GEMINI_API_KEY` (see
+[AI provider](#ai-provider)). The same key powers live lead discovery, which uses Google
+Search grounding — **that part needs billing enabled on the Google account**; on a free
+key it answers 429 and every generation job fails. The mock provider is test-only.
 
 ### 4. Migrate and seed
 
@@ -115,7 +117,9 @@ connection is down.
 | `npm run db:migrate` | Create and apply a migration during development |
 | `npm run db:deploy` | Apply pending migrations (CI / production) |
 | `npm run db:push` | Push the schema without a migration (throwaway databases only) |
-| `npm run db:seed` | Load the demo tenant |
+| `npm run db:seed` | Load the **demo** tenant (refused in production) |
+| `npm run db:bootstrap` | Create the first real tenant and admin from `BOOTSTRAP_*` |
+| `npm run deploy` | Apply migrations, then compile the API |
 | `npm run db:studio` | Browse the data in Prisma Studio |
 | `npm run db:reset` | Drop, re-migrate and re-seed |
 | `npm run prisma:generate` | Regenerate the client after a schema change |
@@ -206,8 +210,17 @@ that user.
 
 ## Endpoints
 
-All paths below are relative to `API_PREFIX`, which defaults to `/api/v1` — so `/health`
-is served at `/api/v1/health`.
+> **Start here instead:** with the server running, open
+> **http://127.0.0.1:3001/api/v1/docs** — every endpoint, its schemas and a working
+> "Try it" button, generated from the same Zod schemas the routes validate against. The
+> raw contract is at `/api/v1/openapi.json`.
+>
+> Both are public and need no token: a readiness probe has no credentials, and the person
+> who most needs the contract is the frontend developer who has not written the sign-in
+> screen yet.
+
+The tables below summarise the same surface. All paths are relative to `API_PREFIX`,
+which defaults to `/api/v1` — so `/health` is served at `/api/v1/health`.
 
 ### Health
 
@@ -361,6 +374,217 @@ starting a new one, so finished leads are never generated or paid for twice. On 
 the server marks jobs that were still `RUNNING` as `PARTIAL`, since their completed leads
 are already durable.
 
+### Leads and the sales workspace
+
+| Method | Path | Permission | Description |
+|---|---|---|---|
+| `GET` | `/leads` | `lead:view` | Leads across every campaign |
+| `GET` | `/campaigns/:campaignId/leads` | `lead:view` | Leads in one campaign |
+| `GET` | `/campaigns/:campaignId/leads/print` | `lead:print` | Printable list — every match, not one page |
+| `GET` | `/leads/:campaignLeadId` | `lead:view` | Full detail (AC-09) |
+| `PATCH` | `/leads/:campaignLeadId` | `lead:view` | Move the sales state, or add a timeline note |
+| `POST` | `/leads/:campaignLeadId/copilot` | `lead:view` | Sales Copilot; `?refresh=true` regenerates |
+
+Default sort is **score descending** (BRD 7.9). Filters, all combinable:
+
+| Filter | Values |
+|---|---|
+| `minScore`, `maxScore` | 0-100 |
+| `qualificationStatus` | `QUALIFIED`, `REVIEW`, `LOW_PRIORITY` (comma-separated) |
+| `verificationStatus` | `VERIFIED`, `PARTIALLY_VERIFIED`, `NEEDS_REVIEW` |
+| `industry`, `location` | comma-separated, case-insensitive |
+| `hasContact`, `hasDecisionMaker` | `true` / `false` |
+| `salesState`, `salesOutcome` | comma-separated |
+| `previouslyContacted` | `true` / `false` |
+| `search` | matches part of the company name |
+| `excludeSimulated` | `true` hides simulated leads |
+| `sortBy`, `sortOrder` | `score` \| `generatedAt` \| `companyName`, `asc` \| `desc` |
+
+Missing information is stated, never filled in: a lead with no contact returns
+`contactFound: false` and `decisionMakerLabel: "Not Found"` (BR-05, BR-04).
+
+A business already spoken to carries `previousContact` — `"Previously contacted -
+interested - 3 months ago"` — and the detail view lists every other campaign it has
+appeared in (AC-08).
+
+`PATCH /leads/:id` accepts only `currentSalesState` and `note`. There is no score field:
+BR-02 forbids manual score changes, so sending one is a 400 rather than a silent no-op.
+
+#### Sales Copilot
+
+`POST /leads/:id/copilot` returns a suggested opening, about three discovery questions,
+possible pain points and likely objections — each with the reason it is suspected, because
+BRD 12 requires inferences to read as inferences and not as facts about the prospect. The
+response carries `disclaimer` and `disclaimerAr`; show them.
+
+The answer is cached on the lead for a week, because every regeneration is a paid AI call.
+`cached: true` says no call was made. It is a `POST` for that reason — a cache miss costs
+money.
+
+### Outcomes and adaptive feedback
+
+| Method | Path | Permission | Description |
+|---|---|---|---|
+| `POST` | `/leads/:campaignLeadId/outcomes` | `outcome:record` | Record what happened |
+| `GET` | `/leads/:campaignLeadId/outcomes` | `lead:view` | Outcomes for one lead |
+| `GET` | `/outcomes/:outcomeId` | `lead:view` | One outcome with its session |
+| `PATCH` | `/outcomes/:outcomeId` | `outcome:record` | Amend the reason or note |
+| `GET` | `/follow-ups` | `lead:view` | Follow-ups coming due (`?withinDays=`) |
+| `GET` | `/outcomes/:outcomeId/feedback` | `feedback:answer` | The session for an outcome |
+| `POST` | `/feedback/:sessionId/start` | `feedback:answer` | Plan the questions |
+| `GET` | `/feedback/:sessionId` | `feedback:answer` | Current state and next question |
+| `POST` | `/feedback/:sessionId/answer` | `feedback:answer` | Answer; returns the next question or the result |
+| `POST` | `/feedback/:sessionId/skip` | `feedback:answer` | Abandon the feedback |
+
+**BR-08 is the rule to know.** `NO_ANSWER` and `COULD_NOT_REACH` move the lead to
+`CONTACT_ATTEMPTED`, never to `CLOSED_LOST`. Nobody said no; the phone rang out. Treating
+silence as a loss would poison every metric and teach the learning engine that a business
+which never picked up was a bad fit.
+
+| Outcome | Sales state |
+|---|---|
+| `WON` | `CLOSED_WON` |
+| `LOST`, `NOT_INTERESTED`, `WRONG_FIT` | `CLOSED_LOST` |
+| `INTERESTED` | `NEGOTIATING` |
+| `FOLLOW_UP`, `EXISTING_PROVIDER` | `FOLLOW_UP_NEEDED` |
+| `NO_ANSWER`, `COULD_NOT_REACH` | `CONTACT_ATTEMPTED` |
+
+`FOLLOW_UP` requires `followUpAt`, and it cannot be in the past (AC-10).
+
+#### The feedback loop
+
+Recording an outcome creates a `PENDING` session; nothing is asked until the user opens
+it. Then: `start` → answer → answer → done. The response after each answer carries either
+the next question or the finished classification.
+
+The questions depend on what happened (BRD 7.12). An unanswered call is asked about the
+contact channel and the attempts made — **never about price, objections or competitors**,
+because nobody spoke to anyone and any answer would be invented. That is enforced by
+filtering the generated plan, not only by asking the model nicely.
+
+Two or three questions is normal and five is the hard ceiling (BR-09). A user who already
+wrote a reason gets asked less.
+
+When a required reason is genuinely ambiguous, the agent asks **one** clarification rather
+than guessing, still inside the ceiling (BRD 10). If it is still vague, the result is
+stored with `lowConfidence: true` instead of a plausible-sounding certainty.
+
+The user's own words are stored on the outcome and never rewritten; the AI's reading lives
+on the session (BR-07, BRD 12). A reason the user picked is never overwritten — the AI
+only fills in one they left blank.
+
+Skipping keeps the outcome and emits no signal (BRD 10): a signal with no reason behind it
+is exactly the noise BR-10 keeps out of the learning engine.
+
+Completing a session emits **learning signals, never rules** (BR-10). Turning repeated
+signals into patterns an Admin can accept is Part 9.
+
+### Dashboard and KPIs
+
+| Method | Path | Permission | Description |
+|---|---|---|---|
+| `GET` | `/dashboard` | `dashboard:view` | All five BRD 7.14 domains |
+| `GET` | `/dashboard/accuracy` | `dashboard:view` | The headline KPI with the counts behind it |
+
+Both accept `?from=`, `?to=`, `?campaignId=` and `?includeSimulated=`.
+
+> **Deliberately minimal.** The metric *definitions* come from the BRD and do not depend
+> on presentation, so they are computed here. Anything shaped by a design — time buckets
+> for charts, drill-downs, per-card grouping — is left until that design exists.
+
+Domains: `generation`, `sales`, `quality`, `learning` and `aiUsage`. BRD 5 gives Sales a
+limited budget view, so `aiUsage` is `null` for a sales user and populated for an Admin.
+
+Simulated leads are **excluded by default** (BR-05): fabricated data must not move a KPI.
+`range.includesSimulated` always states which way it was computed.
+
+#### The headline KPI (AC-14)
+
+```
+Sales-Validated Lead Accuracy
+  = AI-qualified leads sales confirmed were a suitable fit
+  ÷ AI-qualified leads that were actually reviewed for fit          target ≥ 75%
+```
+
+The denominator is the whole metric. Three consequences worth knowing:
+
+- **A generated lead nobody called is not a failure.** It is excluded, and reported
+  separately as `notYetReviewed`.
+- **A lead nobody could reach is not counted at all.** `NO_ANSWER` and `COULD_NOT_REACH`
+  are not fit reviews — nobody judged whether it was the right company (BR-08).
+- **Only `WRONG_FIT` counts against accuracy.** Losing on price or timing means the
+  targeting was right and the deal failed for another reason.
+
+With nothing reviewed yet the value is **`null`, not `0`** — a fresh pilot showing 0%
+would read as failure rather than absence. Every rate carries its `numerator` and
+`denominator` so the arithmetic is checkable, and the response carries the definition.
+
+### Learning engine
+
+| Method | Path | Permission | Description |
+|---|---|---|---|
+| `GET` | `/learning/summary` | `learning:view` | Signal counts, the pattern ladder, pending decisions |
+| `GET` | `/learning/insights` | `learning:view` | Patterns (`?reviewableOnly=true` for what an Admin can act on) |
+| `GET` | `/learning/insights/:insightId` | `learning:view` | One pattern with the signals behind it |
+| `GET` | `/learning/signals` | `learning:view` | Raw signals |
+| `POST` | `/learning/insights/:insightId/decision` | `learning:decide` | Accept or ignore |
+| `POST` | `/learning/insights/:insightId/revert` | `learning:decide` | Reverse a decision |
+| `POST` | `/learning/recompute` | `learning:decide` | Re-aggregate every cluster |
+
+Everyone reads; only an Admin decides (BRD 5).
+
+#### The ladder
+
+Feedback becomes a **signal**. Signals about the same subject accumulate into a
+**pattern**, which climbs as evidence arrives:
+
+| Stage | Default bar | Meaning |
+|---|---|---|
+| `NEW_SIGNAL` | — | Recorded. Proposes nothing. |
+| `EMERGING_PATTERN` | 3 signals, 0.4 confidence | The same observation is starting to repeat |
+| `STRONG_PATTERN` | 5 signals, 0.6 confidence | Enough for a confident recommendation |
+| `CONFIRMED_INSIGHT` | 8 signals, 0.7 confidence | Ready for an Admin to decide |
+
+Both repetition **and** confidence are required — twenty low-confidence signals stay at
+`NEW_SIGNAL`. Thresholds are configurable through `LEARNING_THRESHOLDS_JSON`; BRD 16
+leaves the numbers to technical design, so treat the defaults as a starting calibration.
+
+#### Governance (BR-10, BR-11, AC-13)
+
+**Only a `CONFIRMED_INSIGHT` can be accepted.** Anything earlier returns `CONFLICT` with
+what is still missing. An Admin can *ignore* at any stage — refusing advice needs no
+evidence — and can accept while overriding what the rule does, since the evidence can be
+sound while the proposed weight is too aggressive.
+
+**Only an accepted rule affects anything.** Nothing else influences search or scoring,
+however confident the engine is. Once decided, more signals keep accumulating on the
+pattern but never resurrect it for a second decision. A decision can be reverted, because
+governance that is a one-way door is not governance.
+
+#### What an accepted rule does
+
+Rules are resolved **when a generation job starts**, never stored on the campaign — so a
+rule accepted today applies to the next run, and a rule revoked stops applying at once.
+
+| Action | Effect |
+|---|---|
+| `EXCLUDE` | Added to the discovery exclusion terms, and drops matching candidates |
+| `DEPRIORITISE` / `PRIORITISE` | Moves Customer Fit by `weightDelta`, and the reason is recorded in the lead's weak signals |
+| `ADD_SEARCH_TERM` | Widens the discovery query only |
+
+Two limits hold by design (BRD 7.13):
+
+- **Historical scores are never recomputed.** A rule shapes a score as it is first
+  computed and never afterwards, because the original prediction is the whole basis for
+  measuring accuracy later.
+- **The Company Brain is never rewritten.** The tenant's own description of itself
+  is theirs; learning proposes rules beside it, not edits to it.
+
+A rule never fires on a field no source established — an exclusion on `industry: retail`
+does not match a candidate whose industry is unknown (BR-05). And a contact-quality
+cluster never proposes excluding a segment: nobody answering the phone says something
+about the data, not about whether the segment is worth selling to.
+
 ### Budget
 
 | Method | Path | Permission | Description |
@@ -453,7 +677,7 @@ server/src/
   middleware/            Request correlation, logging, auth, error handling
   db/                    Prisma client and the JSON-column bridge
   ai/                    Provider-neutral AI layer
-    providers/           mock, anthropic, openai
+    providers/           mock, anthropic, openai, gemini
   modules/<feature>/     Feature routers, services, schemas and tests
   generated/prisma/      Generated client (git-ignored)
   testing/               Test helpers
@@ -490,6 +714,26 @@ Every business row reaches a `companies` row directly through `company_id` or th
 parent that owns one, so no query can cross a tenant boundary (BRD 7.17). The one
 deliberate exception is `source_connectors.company_id = NULL`, which marks a
 platform-wide connector any tenant may enable.
+
+### Deletion behaviour — read before adding a delete endpoint
+
+Nothing in this product hard-deletes a service or a user. Services are **retired**
+(`isActive = false`) and users are **deactivated**, because campaigns, outcomes and lead
+history all point back at them and that history has to stay readable (BR-03, BRD 11).
+
+Four foreign keys were originally `ON DELETE RESTRICT` and made a tenant that had
+recorded a single sales outcome impossible to delete at all. They now read:
+
+| Column | Behaviour | Why |
+|---|---|---|
+| `sales_outcomes.user_id` | nullable, `SET NULL` | The outcome is the business fact; it outlives the account that recorded it, as `lead_history.user_id` already did |
+| `feedback_sessions.user_id` | nullable, `SET NULL` | Same |
+| `campaigns.created_by_user_id` | nullable, `SET NULL` | A campaign survives the removal of its creator |
+| `campaigns.service_id` | `CASCADE` | **Only safe because services are never deleted.** A campaign is meaningless without its service (FR-CB-02), so the column stays `NOT NULL` and cascade is the only option that lets a tenant be deleted |
+
+That last row is the one to be careful with: **adding a hard-delete for services would
+silently destroy the campaigns that used them.** If service deletion is ever needed, block
+it while campaigns reference the service, rather than relying on the cascade.
 
 In code, tenant-owned queries take their filter from `tenantScope(request)`, and rows
 fetched by id are re-checked with `assertTenantOwned`. A cross-tenant reference answers
@@ -531,38 +775,83 @@ context possible (BR-03, AC-08).
 Run, its error is stored on the connector, and the job continues with the remaining
 sources (FR-DD-06, BRD 10).
 
-### Simulated discovery — read this before demoing
+### Discovery
 
-No real source driver ships yet: BRD section 16 leaves the choice of connectors to
-technical design, and guessing an API would be worse than leaving the seam visible.
-`server/src/modules/generation/drivers/` defines the `SourceDriver` interface and a
-registry; implementing one and registering it is the entire integration.
+`WEB_SEARCH` is live: `drivers/gemini-search.ts` asks Gemini to find companies with Google
+Search grounding switched on. It is the only registered driver; any other connector fails
+rather than returning something invented.
 
-Until then, discovery uses the **simulation driver**, which fabricates companies. There is
-a real tension with BR-05 here, and it is resolved by making fabricated data impossible to
-mistake for real:
+Search being enabled does not stop a model writing a plausible URL it never visited, and
+FR-VF-06 treats a sourced claim as verification. So every evidence item must cite a page
+on a domain that **Google Search actually returned for that call**, read from the
+response's grounding metadata. A claim that cannot be traced there is dropped, a company
+left with no such claim is dropped with it, and a call that never searched grounds
+nothing (BR-05). The source run records how many results were discarded this way.
 
-- Every company is named `[SIMULATED] …`, so it is obvious in a list, an export or a print.
-- Every row carries `is_simulated` in the database and `simulated: true` in the API.
-- Its evidence has no source URL, so it can never satisfy the FR-VF-06 verification gate —
-  **a simulated lead can never reach Qualified.**
-- It is refused in production unless `ALLOW_SIMULATED_DISCOVERY=true` is set deliberately.
+Discovery spend — tokens, the search results fed back to the model, and each search query
+it ran — is recorded in `ai_usage_logs` as a `DISCOVERY` row and counts toward the budget
+cap (BR-15). Set `AI_SEARCH_CALL_COST` to the current per-query price.
 
-It exists so the pipeline, scoring and the sales workflow can be built and tested before
-source credentials exist. Do not run a pilot on it.
+The simulation driver still exists, but only under `NODE_ENV=test`, where it keeps the
+pipeline tests deterministic. Development and production have no path to it.
 
-### AI provider
+### API contract
+
+`server/src/docs/openapi.ts` builds an OpenAPI 3.1 document from the **same Zod schemas
+the routes validate against**, so the contract and the enforcement cannot disagree — a
+change to a schema changes the docs in the same commit.
+
+That still leaves the gap every hand-maintained spec falls into: an endpoint added and
+the docs forgotten. So `docs.test.ts` compares the document against the router Express
+actually has mounted, **in both directions** — an undocumented endpoint and a documented
+endpoint that does not exist both fail the suite. Documentation that can go stale
+silently is worse than none, because it is trusted.
+
+Generating types for the frontend:
+
+```powershell
+npx.cmd openapi-typescript http://127.0.0.1:3001/api/v1/openapi.json -o src/api-types.ts
+```
+
+### One ordering constraint to know
+
+Feature routers are mounted without a path and most call `router.use(requireAuth)`, so
+every request walks through their middleware until one matches a route. **Public
+endpoints must therefore be mounted first**, which is why `routes.ts` puts health and
+docs at the top. A test asserts they stay reachable, so the ordering cannot be broken
+silently.
+
+One consequence is deliberate: an unauthenticated request to a path that does not exist
+gets 401 rather than 404, because it is refused before anything decides the path is
+unknown. That is the safer way round — it tells an anonymous caller nothing about which
+paths are real.
+
+## AI provider
 
 BRD section 12 requires the provider and model to stay configurable, so nothing above
 `server/src/ai/providers/` knows which vendor is in play. `AI_PROVIDER` selects one:
 
 | Value | Behaviour |
 |---|---|
-| `mock` (default) | Deterministic simulated answers derived from the request's own input. No key, no network, no cost. Every result is flagged `simulated: true`. |
+| `mock` | **Test only** — refused outside `NODE_ENV=test`. Deterministic answers derived from the request's own input, so the suite runs with no key, no network and no cost. |
 | `anthropic` | Official Anthropic SDK. Defaults to `claude-opus-5` (reasoning) and `claude-haiku-4-5` (fast). |
 | `openai` | Official OpenAI SDK. Defaults to `gpt-4.1` and `gpt-4.1-mini`. |
+| `gemini` | Google AI Studio through `@google/genai`. Both tiers default to `gemini-3.5-flash-lite`, picked by running every text model on a live key: the 2.5 family returns 404 (retired for new accounts), every Pro model returns 429 until billing is enabled, and the full flash models (3.8 / 3.7 / 3.6 / 3.5) returned 503 "high demand" across a whole sweep. Lite answered every time in under a second. With billing, raise reasoning to `gemini-3.1-pro-preview`. Needs `GEMINI_API_KEY` — create one at [aistudio.google.com/apikey](https://aistudio.google.com/apikey) and put it in `.env`, which is gitignored. Studio keys start with `AIza`; a key that does not is refused at startup, because an OAuth access token would work while you test it and expire an hour later. |
 
-Override the models with `AI_MODEL_REASONING` and `AI_MODEL_FAST`.
+Override the models with `AI_MODEL_REASONING` and `AI_MODEL_FAST`. Leave them blank to
+take the provider's default — a blank variable is parsed as unset, not as an empty model
+name.
+
+Avoid the `-latest` aliases (`gemini-flash-latest` and friends). They point at a
+different model over time, so they ship unpriced — a live run recorded their spend as
+**$0.00**, which means the budget cap cannot see them. Name a version, or set
+`AI_PRICING_JSON`.
+
+On Gemini, budget for thinking tokens. A live smoke test that asked one short question
+and got a three-field answer back billed 27 input tokens and **1,530 output tokens**,
+because the model reasons before it answers and Google bills that reasoning as output.
+`runAi()` records it as output for exactly that reason, so BR-15 sees the real spend.
+`AI_MAX_OUTPUT_TOKENS` caps it.
 
 The mock is not a stub — each operation has a handler that produces a plausible,
 schema-valid answer, which is what lets the pipeline be built and tested before a key
@@ -623,7 +912,7 @@ npm.cmd run test:unit     # pure logic only, no database, ~1s
 npm.cmd run test:coverage # with a line/branch/function report
 ```
 
-**206 tests pass**, at 95% line and 82% branch coverage.
+**333 tests pass**, at roughly 95% line and 82% branch coverage.
 
 The suite is in two layers. **Unit tests** cover pure logic with no database or network —
 password hashing, tokens, the permission matrix, tenant scoping, scoring, candidate
@@ -651,6 +940,106 @@ the Prisma client, SPA mounting) and provider-error paths that need a real netwo
 failure to reach honestly. Service-layer error branches sit at 63-77% and are the next
 place worth attention.
 
+
+
+---
+
+## Going to production
+
+The server **refuses to start** in production on development settings. Every check exists
+because the failure it prevents is silent: a server on the mock provider answers every
+request successfully and invents the answer. Refusals, not warnings.
+
+### Two things block a real deployment today
+
+1. **An AI key.** `AI_PROVIDER=mock` is refused. Set `anthropic`, `openai` or `gemini`
+   with the matching key.
+2. **Billing on the Gemini key.** Discovery uses Google Search grounding, which a free key
+   refuses with 429 — and it is the only discovery source, so without billing every
+   generation job fails. It never falls back to invented results (BR-05).
+
+Everything else — auth, campaigns, leads, outcomes, feedback, learning, budget, dashboard
+— runs without either.
+
+### Deploy
+
+```bash
+cp .env.production.example .env     # then fill it in
+npm ci
+npm run deploy                      # migrate, then compile
+npm run db:bootstrap                # once: one tenant, one admin, no demo data
+npm start
+```
+
+`npm run db:seed` loads the **demo** tenant and refuses to run with `NODE_ENV=production`.
+Use `db:bootstrap`, which reads `BOOTSTRAP_*` from the environment and creates nothing but
+the first tenant and administrator — a production database should hold only what the
+business put there.
+
+### What the startup gate refuses
+
+| Setting | Refused when | Why it matters |
+|---|---|---|
+| `AI_PROVIDER` | it is `mock` | Every AI answer would be fabricated, reported as success |
+| `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` | missing for the selected provider | The first AI call fails at runtime instead of at boot |
+| `GEMINI_API_KEY` | set but not starting with `AIza` | An OAuth token passes a test run and expires an hour later |
+| `JWT_SECRET` | missing, or under 48 characters | Forgeable sessions |
+| `DATABASE_URL` | missing, or connecting as `postgres` | The API would hold cluster-admin rights |
+| `CORS_ORIGINS` | empty, or containing localhost | Empty allows every origin |
+| `AI_PRICING_JSON` | missing while on OpenAI | Spend records as zero, so the budget cap never fires (BR-15) |
+
+Run `NODE_ENV=production npm start` locally to see exactly what a deploy would reject.
+
+### Still open
+
+| | |
+|---|---|
+| **Data retention** (BRD 16) | No retention or deletion policy exists for evidence, sales notes or AI usage logs. BRD section 11 (Privacy) expects one. |
+| **Durable job queue** | Generation runs in-process. Interrupted jobs are recovered as `PARTIAL` at startup and can be retried, which is adequate for a single node — a multi-node deployment needs a real queue. |
+| **`/docs`** | Loads its renderer from a CDN, so it needs network access. The API itself does not. |
+
+---
+
+## BRD acceptance criteria
+
+Where each of the BRD's eighteen acceptance criteria lives, and what is honestly not
+verifiable yet.
+
+| # | Criterion | Where | Status |
+|---|---|---|---|
+| AC-01 | Company Brain saved and consumed by a campaign | `modules/brain`, `/company/readiness` | ✅ |
+| AC-02 | Campaign with service, target, mode, lead count, goal | `modules/campaigns` | ✅ |
+| AC-03 | Estimate before Generate, marked approximate | `/campaigns/:id/estimate` | ✅ |
+| AC-04 | Async job, visible stages, X/Y ready, progressive results | `modules/generation` | ✅ |
+| AC-05 | ~100 balanced leads in 3-7 minutes under normal conditions | measured by `dashboard.generation.generationTime` | ⚠️ **measurable, not yet provable** |
+| AC-06 | A Qualified lead has verified identity and at least one evidence | `pipeline/scoring.ts` (FR-VF-06 gate) | ✅ |
+| AC-07 | Every lead has a score, status and explainable reasons | `scoreComponents`, `whyThisLead`, strong/weak signals | ✅ |
+| AC-08 | A repeat lead shows previous generation, contact and outcome | `previousContact`, `otherCampaigns` | ✅ |
+| AC-09 | Overview, Why this Lead, evidence, contacts, copilot, history | `GET /leads/:id` | ✅ |
+| AC-10 | Every outcome can be saved; follow-up stores a date | `modules/outcomes` | ✅ |
+| AC-11 | Questions vary by context, stop early, never exceed five | `feedback.service.ts` | ✅ |
+| AC-12 | Wrong Fit needs a reason; free text saved and classified | `feedback.service.ts`, BR-07 | ✅ |
+| AC-13 | Signals become patterns; Admin accepts or ignores; only accepted rules apply | `modules/learning` | ✅ |
+| AC-14 | The dashboard computes Sales-Validated Lead Accuracy against 75% | `/dashboard/accuracy` | ✅ |
+| AC-15 | Real usage recorded, overspend prevented, calculator uses history | `modules/budget` | ✅ |
+| AC-16 | Partial failure keeps leads and offers Retry Remaining | `job-runner.ts`, `/jobs/:id/retry` | ✅ |
+| AC-17 | Core flows work in Arabic and English; the Arabic UI is RTL | 90 `messageAr` strings; AI replies in the input language | ⚠️ **backend done, RTL is frontend** |
+| AC-18 | Automated tests prove a user cannot reach another tenant's data | every module's test file | ✅ |
+
+### The two that are not closed, and why
+
+**AC-05 — the timing target.** The measurement exists: the dashboard reports
+`averageSecondsPer100Leads` against the BRD 7.8 window and says whether it fits. But the
+number can only be trusted from a billed key running real grounded discovery, because it
+is a statement about how real sources respond — it has not been measured that way yet. Nothing more can honestly be done here from
+the backend side.
+
+**AC-17 — localisation.** Every user-facing error carries `messageAr`, users and companies
+carry a language, and the AI prompts reply in the language of their input. **RTL layout is
+a frontend concern** and cannot be delivered from here.
+
+Everything else is implemented and covered by a test that names the criterion.
+
 ---
 
 ## Build progress
@@ -661,8 +1050,11 @@ place worth attention.
 - [x] **Part 4 — Company Brain & services**: AI provider layer, brain CRUD, AI structuring
 - [x] **Part 5 — Campaigns, budget and cost estimation**: campaign setup, connectors, Budget-to-Leads, cap enforcement
 - [x] **Part 6 — Lead generation pipeline**: async jobs, progressive results, scoring, retry
-- [ ] Part 7 — Lead list, details and sales copilot
-- [ ] Part 8 — Outcomes and adaptive feedback
-- [ ] Part 9 — Learning engine
-- [ ] Part 10 — Dashboard and KPIs
-- [ ] Part 11 — API documentation and handoff
+- [x] **Part 7 — Lead list, details and sales copilot**: filters, printing, explainability, copilot
+- [x] **Part 8 — Outcomes and adaptive feedback**: outcome lifecycle, adaptive agent, learning signals
+- [x] **Part 9 — Learning engine**: pattern aggregation, Admin governance, accepted rules applied
+- [x] **Part 10 — Dashboard and KPIs**: the five BRD 7.14 domains and the headline accuracy KPI (metrics only; presentation awaits the frontend design)
+- [x] **Part 11 — API documentation**: OpenAPI 3.1 generated from the schemas, checked against the router
+
+**The MVP backend is complete.** What remains is the frontend, and the source connectors
+BRD section 16 defers to technical design.

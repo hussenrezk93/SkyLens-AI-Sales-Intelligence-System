@@ -14,7 +14,7 @@ import type {
 } from './campaign.schemas.js';
 
 /**
- * Campaign setup (BRD 7.2).
+ * Campaign setup (BRD 7.2; AC-02, AC-03).
  *
  * A campaign is only ever prepared here. Nothing in this module starts
  * generation: BR-12 and FR-CA-05 require that to begin with an explicit

@@ -5,6 +5,15 @@ import { asJson, asJsonArray, asJsonObject } from '../../db/json.js';
 import { driverFor, discoveryIsSimulated } from './drivers/registry.js';
 import { mergeByCanonicalKey } from './pipeline/canonical.js';
 import { assess, type FitRule } from './pipeline/assess.js';
+import { isDecisionMaker } from './pipeline/decision-maker.js';
+import { recordExternalUsage } from '../../ai/run.js';
+import { loadDiscoveryMemory } from './discovery-memory.js';
+import {
+  applyRulesToCandidate,
+  applyRulesToQuery,
+  resolveActiveRules,
+  type ActiveRule,
+} from '../learning/rules.service.js';
 import { computeScore } from './pipeline/scoring.js';
 import type { DiscoveredCandidate, DiscoveryQuery } from './drivers/types.js';
 import type { GenerationStage, QualityMode } from '../../generated/prisma/enums.js';
@@ -93,6 +102,8 @@ export async function runJob(options: StartJobOptions): Promise<void> {
         qualityMode: true,
         requestedLeads: true,
         targetFilters: true,
+        goal: true,
+        serviceId: true,
         service: { select: { name: true, problemSolved: true } },
         sources: {
           where: { enabled: true },
@@ -110,7 +121,7 @@ export async function runJob(options: StartJobOptions): Promise<void> {
 
     const brain = await prisma.companyBrain.findUnique({
       where: { companyId },
-      select: { inScopeRules: true, outScopeRules: true, profileJson: true },
+      select: { inScopeRules: true, outScopeRules: true, profileJson: true, icpJson: true },
     });
 
     const remaining = (job?.requestedLeads ?? campaign.requestedLeads) - (job?.completedLeads ?? 0);
@@ -128,22 +139,58 @@ export async function runJob(options: StartJobOptions): Promise<void> {
 
     const filters = asJsonObject(campaign.targetFilters);
     const structured = asJsonObject(asJsonObject(brain?.profileJson).structured);
+
+    // FR-CB-02 — the roles the tenant says decide a purchase. Used when a
+    // connector hands over a contact without judging whether it is one.
+    const buyerRoles = asStringList(asJsonObject(asJsonObject(brain?.icpJson).raw).buyerRoles);
+
+    // BRD 7.16 - "why this lead" is written for the tenant's sellers, in their
+    // language, not in the language the code happens to be written in.
+    const company = await prisma.company.findUnique({ where: { id: companyId }, select: { language: true } });
+    const explanationLanguage = company?.language === 'AR' ? 'AR' : 'EN';
     const searchContext = asJsonObject(structured.searchContext);
+
+    // BR-11 / FR-DD-01 — only ACCEPTED insights reach this point, and they are
+    // resolved now rather than stored on the campaign, so a rule accepted after
+    // a campaign was created still applies to its next run and a rule revoked
+    // stops applying immediately.
+    const activeRules: ActiveRule[] = await resolveActiveRules(companyId, campaign.serviceId);
+    const tuned = applyRulesToQuery(
+      { keywords: asStringList(filters.keywords), excludeKeywords: asStringList(filters.excludeKeywords) },
+      activeRules,
+    );
+
+    if (activeRules.length > 0) {
+      jobLog.info(
+        { rules: activeRules.length, appliedToSearch: tuned.appliedRuleIds.length },
+        'Applying accepted learning rules to this run',
+      );
+    }
 
     const query: DiscoveryQuery = {
       industries: asStringList(filters.industries),
       locations: asStringList(filters.locations),
       companySizes: asStringList(filters.companySizes),
-      keywords: asStringList(filters.keywords),
-      excludeKeywords: asStringList(filters.excludeKeywords),
+      keywords: tuned.keywords,
+      excludeKeywords: tuned.excludeKeywords,
       serviceName: campaign.service.name,
       serviceProblem: campaign.service.problemSolved,
       // FR-DD-01 — the brain contributes to the search strategy.
       brainTerms: asStringList(searchContext.primaryTerms),
-      limit: Math.ceil((remaining * OVERFETCH) / Math.max(1, campaign.sources.length)),
+      goal: campaign.goal,
+      // Each run learns from the last: what was found, what was fake, and
+      // what the sellers thought of it.
+      memory: await loadDiscoveryMemory(companyId, campaignId),
+      limit: 0,
     };
 
     const activeSources = campaign.sources.filter(source => source.connector.status === 'ACTIVE');
+
+    // Each source's share of the target, divided among the sources that will
+    // actually run. Dividing by every source on the campaign - disabled ones
+    // included - left a campaign with one live source out of five asking it for
+    // a fifth of what it needed.
+    query.limit = Math.ceil((remaining * OVERFETCH) / Math.max(1, activeSources.length));
 
     if (activeSources.length === 0) {
       await fail(jobId, 'No active source connectors are attached to this campaign');
@@ -153,64 +200,126 @@ export async function runJob(options: StartJobOptions): Promise<void> {
     const discovered: Array<DiscoveredCandidate & { connectorId: string }> = [];
     let searchCalls = 0;
     let simulated = false;
+    let successfulSources = 0;
+    const sourceErrors: string[] = [];
 
-    for (const source of activeSources) {
-      if (token.cancelled) break;
+    // Self-correcting: a run that comes up short widens its own search once
+    // rather than waiting for someone to edit the campaign. Only the search
+    // widens - the goal's categories plus the industries, and no size
+    // preference - never the place: an Alexandria campaign stays in Alexandria.
+    let widened = false;
+    for (let pass = 1; pass <= 2; pass += 1) {
+      if (pass === 2) {
+        const found = mergeByCanonicalKey(discovered).length;
+        if (found >= remaining || token.cancelled || !env.DISCOVERY_AUTO_WIDEN || successfulSources === 0) break;
 
-      const { connector } = source;
-      const run = await prisma.sourceRun.create({
-        data: {
-          jobId,
-          connectorId: connector.id,
-          stage: 'DISCOVERY',
-          requestPayload: asJson({ provider: connector.provider }),
-        },
-        select: { id: true },
-      });
+        widened = true;
+        query.widen = true;
+        query.memory = {
+          ...(query.memory ?? { known: [], rejected: [], good: [], wrongFit: [] }),
+          known: [...(query.memory?.known ?? []), ...discovered.map(candidate => candidate.companyName)],
+        };
+        query.limit = Math.ceil(((remaining - found) * OVERFETCH) / Math.max(1, activeSources.length));
+        jobLog.info({ found, remaining }, 'Came up short; widening the search once');
+      }
 
-      const runStartedAt = Date.now();
+      for (const source of activeSources) {
+        if (token.cancelled) break;
 
-      try {
-        const driver = driverFor(connector.provider);
-        simulated = simulated || driver.simulated;
-
-        const result = await driver.discover(query, asJsonObject(connector.config));
-        searchCalls += result.searchCalls;
-        discovered.push(...result.candidates.map(candidate => ({ ...candidate, connectorId: connector.id })));
-
-        await prisma.sourceRun.update({
-          where: { id: run.id },
+        const { connector } = source;
+        const run = await prisma.sourceRun.create({
           data: {
-            status: 'SUCCEEDED',
-            resultCount: result.candidates.length,
-            requestPayload: asJson(result.requestPayload),
-            completedAt: new Date(),
-            durationMs: Date.now() - runStartedAt,
+            jobId,
+            connectorId: connector.id,
+            stage: 'DISCOVERY',
+            requestPayload: asJson({ provider: connector.provider }),
           },
+          select: { id: true },
         });
-      } catch (error) {
-        // FR-DD-06 and BRD 10: a failed source is recorded and the run
-        // continues with what is left. It is never papered over with invented
-        // results, and it never kills the whole job.
-        const message = error instanceof Error ? error.message : String(error);
-        jobLog.warn({ connectorId: connector.id, err: error }, 'Source failed; continuing with the others');
 
-        await Promise.all([
-          prisma.sourceRun.update({
+        const runStartedAt = Date.now();
+
+        try {
+          const driver = driverFor(connector.provider);
+          simulated = simulated || driver.simulated;
+
+          const result = await driver.discover(query, asJsonObject(connector.config));
+          successfulSources += 1;
+          searchCalls += result.searchCalls;
+
+          // BR-15 - discovery is the most expensive stage of a job, and a driver
+          // that calls a model itself bypasses runAi. Record it the same way, or
+          // the budget cap never sees it.
+          if (result.usage || result.searchCalls > 0) {
+            await recordExternalUsage(
+              { companyId, campaignId, jobId },
+              {
+                operation: 'DISCOVERY',
+                provider: result.usage?.provider ?? connector.provider.toLowerCase(),
+                model: result.usage?.model ?? 'search',
+                inputTokens: result.usage?.inputTokens ?? 0,
+                outputTokens: result.usage?.outputTokens ?? 0,
+                searchCalls: result.searchCalls,
+                durationMs: result.usage?.durationMs ?? Date.now() - runStartedAt,
+              },
+            );
+          }
+          discovered.push(...result.candidates.map(candidate => ({ ...candidate, connectorId: connector.id })));
+
+          await prisma.sourceRun.update({
             where: { id: run.id },
-            data: { status: 'FAILED', errorMessage: message, completedAt: new Date(), durationMs: Date.now() - runStartedAt },
-          }),
-          prisma.sourceConnector.update({
-            where: { id: connector.id },
-            data: { lastErrorAt: new Date(), lastErrorMessage: message.slice(0, 1000) },
-          }),
-        ]);
+            data: {
+              status: 'SUCCEEDED',
+              resultCount: result.candidates.length,
+              requestPayload: asJson(result.requestPayload),
+              completedAt: new Date(),
+              durationMs: Date.now() - runStartedAt,
+            },
+          });
+        } catch (error) {
+          // FR-DD-06 and BRD 10: a failed source is recorded and the run
+          // continues with what is left. It is never papered over with invented
+          // results, and it never kills the whole job.
+          const message = error instanceof Error ? error.message : String(error);
+          sourceErrors.push(`${connector.provider}: ${message}`);
+          jobLog.warn({ connectorId: connector.id, err: error }, 'Source failed; continuing with the others');
+
+          await Promise.all([
+            prisma.sourceRun.update({
+              where: { id: run.id },
+              data: { status: 'FAILED', errorMessage: message, completedAt: new Date(), durationMs: Date.now() - runStartedAt },
+            }),
+            prisma.sourceConnector.update({
+              where: { id: connector.id },
+              data: { lastErrorAt: new Date(), lastErrorMessage: message.slice(0, 1000) },
+            }),
+          ]);
+        }
       }
     }
 
     // BR-13 / FR-DD-05 — duplicates inside one job become a single candidate
     // with the union of what each source knew.
-    const merged = mergeByCanonicalKey(discovered).slice(0, remaining);
+    if (token.cancelled) {
+      await finish(jobId, 'PARTIAL', 'Cancelled while running');
+      return;
+    }
+
+    if (successfulSources === 0) {
+      // The job's own message carries the reason. Before, it said only that
+      // every source failed, and the cause sat in the source-run log where the
+      // person looking at the failed job had to go and find it.
+      await fail(
+        jobId,
+        `Every configured discovery source failed. ${sourceErrors.join(' | ') || 'Check source errors, credentials and quota.'}`.slice(0, 2000),
+      );
+      return;
+    }
+
+    // Sources take turns. Concatenated, the first source's results filled
+    // every slot: a live job's ten leads were Qwen's large companies first,
+    // with the map's local businesses cut off after them.
+    const merged = mergeByCanonicalKey(interleaveBySource(discovered)).slice(0, remaining);
 
     await prisma.generationJob.update({
       where: { id: jobId },
@@ -218,7 +327,7 @@ export async function runJob(options: StartJobOptions): Promise<void> {
         stage: 'ENRICHMENT',
         discoveredLeads: merged.length,
         isSimulated: simulated,
-        stageProgress: asJson({ discovered: merged.length, searchCalls, sources: activeSources.length }),
+        stageProgress: asJson({ discovered: merged.length, searchCalls, sources: activeSources.length, widened }),
       },
     });
 
@@ -243,6 +352,7 @@ export async function runJob(options: StartJobOptions): Promise<void> {
     let completed = 0;
     let qualified = 0;
     let failed = 0;
+    let excluded = 0;
     let firstReadyAt: Date | null = null;
 
     await mapWithConcurrency(merged, CONCURRENCY[campaign.qualityMode], async candidate => {
@@ -255,27 +365,43 @@ export async function runJob(options: StartJobOptions): Promise<void> {
           jobId,
           candidate,
           context,
+          activeRules,
+          buyerRoles,
+          explanationLanguage,
           simulated: simulated || candidate.companyName.startsWith('[SIMULATED]'),
         });
 
+        // A rule may exclude a candidate outright; it produced no lead.
+        if (outcome.excluded) {
+          excluded += 1;
+          return;
+        }
+
         completed += 1;
         if (outcome.qualified) qualified += 1;
+        const isFirst = completed === 1;
         firstReadyAt ??= new Date();
 
         // Written per lead, not per batch: FR-GN-04 requires finished leads to
         // be visible while the rest are still running.
+        //
+        // Incremented rather than assigned. Workers run concurrently, so an
+        // absolute write races: the worker that counted 2 can be overtaken by
+        // the one that counted 1, leaving the job permanently believing it
+        // finished less than it did — and Retry Remaining then reruns work that
+        // is already done. The database does the addition instead.
         await prisma.generationJob.update({
           where: { id: jobId },
           data: {
-            completedLeads: completed,
-            qualifiedLeads: qualified,
-            ...(firstReadyAt && completed === 1 ? { firstLeadReadyAt: firstReadyAt } : {}),
+            completedLeads: { increment: 1 },
+            ...(outcome.qualified ? { qualifiedLeads: { increment: 1 } } : {}),
+            ...(isFirst && firstReadyAt ? { firstLeadReadyAt: firstReadyAt } : {}),
           },
         });
       } catch (error) {
         failed += 1;
         jobLog.error({ err: error, company: candidate.companyName }, 'Failed to process a candidate');
-        await prisma.generationJob.update({ where: { id: jobId }, data: { failedLeads: failed } });
+        await prisma.generationJob.update({ where: { id: jobId }, data: { failedLeads: { increment: 1 } } });
       }
     });
 
@@ -291,13 +417,11 @@ export async function runJob(options: StartJobOptions): Promise<void> {
     await finish(
       jobId,
       status,
-      status === 'PARTIAL'
-        ? `Produced ${completed} of ${remaining} requested leads; the quality threshold limited the volume`
-        : null,
+      status === 'PARTIAL' ? shortfallReason(completed, remaining, merged.length, excluded) : null,
     );
 
     jobLog.info(
-      { completed, qualified, failed, durationMs: Date.now() - startedAt, simulated },
+      { completed, qualified, failed, excluded, durationMs: Date.now() - startedAt, simulated },
       'Generation job finished',
     );
   } catch (error) {
@@ -324,13 +448,36 @@ async function persistLead(input: {
   jobId: string;
   candidate: DiscoveredCandidate & { canonicalKey: string; sourceCount: number };
   context: Parameters<typeof assess>[1];
+  activeRules: ActiveRule[];
+  /** FR-CB-02 — roles the tenant treats as decision makers. */
+  buyerRoles: string[];
+  /** The language the lead's explanation is written in. */
+  explanationLanguage: 'AR' | 'EN';
   simulated: boolean;
-}): Promise<{ qualified: boolean }> {
+}): Promise<{ qualified: boolean; excluded: boolean }> {
   const prisma = getPrisma();
   const { candidate } = input;
 
   const assessment = assess(candidate, input.context);
-  const score = computeScore(assessment.scoreInput);
+
+  // BRD 7.13 — accepted rules shape this run's scoring. They are applied here,
+  // as the score is first computed, and never retroactively: a score already
+  // recorded stays as the AI predicted it, which is the whole basis for
+  // measuring accuracy later.
+  const adjustment = applyRulesToCandidate(candidate, input.activeRules);
+
+  if (adjustment.excluded) {
+    return { qualified: false, excluded: true };
+  }
+
+  if (adjustment.delta !== 0) {
+    assessment.scoreInput.customerFit = {
+      ...assessment.scoreInput.customerFit,
+      value: Math.min(1, Math.max(0, assessment.scoreInput.customerFit.value + adjustment.delta)),
+    };
+  }
+
+  const score = computeScore(assessment.scoreInput, input.explanationLanguage);
 
   const lead = await prisma.lead.upsert({
     where: { companyId_canonicalKey: { companyId: input.companyId, canonicalKey: candidate.canonicalKey } },
@@ -367,7 +514,8 @@ async function persistLead(input: {
       scoreComponents: asJson({ factors: score.factors, blocked: score.qualificationBlockedReason }),
       whyThisLead: score.whyThisLead,
       strongSignals: asJson(score.strongSignals),
-      weakSignals: asJson(score.weakSignals),
+      weakSignals: asJson([...score.weakSignals, ...adjustment.reasons]),
+      appliedRuleIds: asJson(adjustment.appliedRuleIds),
       pipelineStage: 'DONE',
       isSimulated: input.simulated,
       completedAt: new Date(),
@@ -384,7 +532,8 @@ async function persistLead(input: {
       scoreComponents: asJson({ factors: score.factors, blocked: score.qualificationBlockedReason }),
       whyThisLead: score.whyThisLead,
       strongSignals: asJson(score.strongSignals),
-      weakSignals: asJson(score.weakSignals),
+      weakSignals: asJson([...score.weakSignals, ...adjustment.reasons]),
+      appliedRuleIds: asJson(adjustment.appliedRuleIds),
       pipelineStage: 'DONE',
       isSimulated: input.simulated,
       completedAt: new Date(),
@@ -431,7 +580,7 @@ async function persistLead(input: {
         businessEmail: contact.email ?? null,
         businessPhone: contact.phone ?? null,
         profileUrl: contact.profileUrl ?? null,
-        isDecisionMaker: contact.isDecisionMaker ?? false,
+        isDecisionMaker: isDecisionMaker(contact, input.buyerRoles),
         verifiedStatus: 'UNVERIFIED',
       },
     });
@@ -451,7 +600,44 @@ async function persistLead(input: {
     },
   });
 
-  return { qualified: score.qualificationStatus === 'QUALIFIED' };
+  return { qualified: score.qualificationStatus === 'QUALIFIED', excluded: false };
+}
+
+/**
+ * Why a job produced fewer leads than asked - the actual reason.
+ *
+ * It used to say "the quality threshold limited the volume" every time. A live
+ * job that produced 3 of 10 had not dropped a single lead for quality: the
+ * sources had only found 3. Telling someone to lower a quality bar that was
+ * never the problem sends them the wrong way.
+ */
+export function shortfallReason(completed: number, requested: number, discovered: number, excluded: number): string {
+  const head = `Produced ${completed} of ${requested} requested leads`;
+  if (discovered < requested) {
+    return `${head}: the sources found only ${discovered} usable ${discovered === 1 ? 'company' : 'companies'}. Broaden the campaign - a clearer goal, more industries, or a named city.`;
+  }
+  if (excluded > 0) return `${head}: ${excluded} found ${excluded === 1 ? 'company was' : 'companies were'} excluded by accepted learning rules.`;
+  return `${head}; the quality threshold limited the volume.`;
+}
+
+/** Round-robin across sources, keeping each source's own order. */
+export function interleaveBySource<T extends { connectorId: string }>(candidates: T[]): T[] {
+  const queues = new Map<string, T[]>();
+  for (const candidate of candidates) {
+    const queue = queues.get(candidate.connectorId) ?? [];
+    queue.push(candidate);
+    queues.set(candidate.connectorId, queue);
+  }
+
+  const out: T[] = [];
+  const lanes = [...queues.values()];
+  for (let index = 0; out.length < candidates.length; index += 1) {
+    for (const lane of lanes) {
+      const next = lane[index];
+      if (next) out.push(next);
+    }
+  }
+  return out;
 }
 
 async function finish(jobId: string, status: 'COMPLETED' | 'PARTIAL', note?: string | null): Promise<void> {
@@ -552,4 +738,3 @@ export const stageOrder: GenerationStage[] = [
   'DONE',
 ];
 
-export const simulationActive = (): boolean => discoveryIsSimulated() && !env.ALLOW_SIMULATED_DISCOVERY;
