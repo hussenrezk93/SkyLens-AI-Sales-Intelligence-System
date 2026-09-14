@@ -137,6 +137,19 @@ describe('explaining a failed Qwen call', () => {
   test('an overdue account says top up', () => {
     assert.match(explainQwenFailure(400, { code: 'Arrearage' }), /top up/i);
   });
+
+  test('a slow model timing out is not reported as a network outage', () => {
+    // Live: a 2.4T thinking model ran past the time limit and the message said "no outbound network access".
+    const timeout = Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
+    assert.match(explainQwenFailure(0, null, timeout), /did not answer before the request time limit/);
+    assert.doesNotMatch(explainQwenFailure(0, null, timeout), /outbound network/);
+  });
+
+  test("Node's own 300-second header timeout is reported as a timeout too", () => {
+    // Live: qwen3.8-2.4t-a95b failed every run with UND_ERR_HEADERS_TIMEOUT after ~306s.
+    const headersTimeout = Object.assign(new TypeError('fetch failed'), { cause: { code: 'UND_ERR_HEADERS_TIMEOUT' } });
+    assert.match(explainQwenFailure(0, null, headersTimeout), /did not answer before the request time limit/);
+  });
 });
 
 describe('an empty answer', () => {
@@ -255,6 +268,220 @@ describe('learning from earlier runs', () => {
       assert.match(prompt, /good clients.*Kadoura - Restaurant - Alexandria/);
       assert.match(prompt, /wrong fit.*Hilton \(too big\)/);
       assert.match(prompt, /Do not propose these: Fake Co/);
+    });
+  });
+});
+
+describe('many places', () => {
+  test('cities listed beside a country verify against the country too', async () => {
+    const { targetPlaces } = await import('./qwen-search.js');
+    assert.deepEqual(targetPlaces({ locations: ['Tanta', 'Egypt'], goal: 'clinics' }).verify, ['Tanta', 'Egypt']);
+  });
+
+  test('each batch asks about one city, moving on when one runs dry', async () => {
+    // Live: an all-Egypt prompt converged on the same famous national names.
+    await withKey(async () => {
+      const prompts: string[] = [];
+      const fetchImpl = (async (input: string | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/api/v1/services/aigc/')) {
+          prompts.push(JSON.parse(String(init?.body)).input.messages[1].content[0].text as string);
+          // Every city answers with the one company already found: nothing new.
+          const companies = [{ companyName: 'Zooba', website: 'https://zooba.example.com/' }];
+          return new Response(JSON.stringify({ output: { choices: [{ message: { content: [{ text: JSON.stringify({ companies }) }] } }] }, usage: {} }), { status: 200 });
+        }
+        return url === 'https://zooba.example.com/' ? new Response('<h1>Zooba</h1><p>Cairo</p>') : new Response('', { status: 404 });
+      }) as typeof fetch;
+
+      const result = await new QwenSearchDriver({ fetchImpl, verifier: { fetchImpl, lookup: async () => [{ address: '93.184.216.34' }] } })
+        .discover({ ...QUERY, locations: ['Cairo', 'Alexandria'], limit: 5 } as DiscoveryQuery, { maxSearchCalls: 5 });
+
+      assert.deepEqual(result.candidates.map(item => item.companyName), ['Zooba']);
+      assert.match(prompts[0] ?? '', /located in Cairo, Egypt /);
+      assert.doesNotMatch(prompts[0] ?? '', /Alexandria/);
+      assert.ok(prompts.some(prompt => /located in Alexandria, Egypt /.test(prompt)), 'the next city is asked about');
+      assert.equal(prompts.length, 3, 'stops once every city has run dry');
+    });
+  });
+});
+
+describe('an answer that comes back completely empty', () => {
+  test('is asked again rather than read as "no such companies exist"', async () => {
+    // Live: the identical request answered {"companies":[]} in 3s, then 8 companies in 13s.
+    await withKey(async () => {
+      let calls = 0;
+      const fetchImpl = (async (input: string | URL) => {
+        const url = String(input);
+        if (url.includes('/api/v1/services/aigc/')) {
+          calls += 1;
+          const companies = calls < 3 ? [] : [{ companyName: 'Zooba', website: 'https://zooba.example.com/' }];
+          return new Response(JSON.stringify({ output: { choices: [{ message: { content: [{ text: JSON.stringify({ companies }) }] } }] }, usage: {} }), { status: 200 });
+        }
+        return url === 'https://zooba.example.com/' ? new Response('<h1>Zooba</h1><p>Cairo</p>') : new Response('', { status: 404 });
+      }) as typeof fetch;
+
+      const result = await new QwenSearchDriver({ fetchImpl, verifier: { fetchImpl, lookup: async () => [{ address: '93.184.216.34' }] } })
+        .discover({ ...QUERY, limit: 1 } as DiscoveryQuery, { maxSearchCalls: 4 });
+
+      assert.deepEqual(result.candidates.map(item => item.companyName), ['Zooba']);
+      assert.equal(calls, 3, 'one wider retry, then one plain retry of the empty answer');
+    });
+  });
+
+  test('the retry after an empty answer also names the place in Arabic', async () => {
+    await withKey(async () => {
+      const prompts: string[] = [];
+      const fetchImpl = (async (input: string | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/api/v1/services/aigc/')) {
+          prompts.push(JSON.parse(String(init?.body)).input.messages[1].content[0].text as string);
+          const companies = prompts.length < 3 ? [] : [{ companyName: 'Zooba', website: 'https://zooba.example.com/' }];
+          return new Response(JSON.stringify({ output: { choices: [{ message: { content: [{ text: JSON.stringify({ companies }) }] } }] }, usage: {} }), { status: 200 });
+        }
+        return url === 'https://zooba.example.com/' ? new Response('<h1>Zooba</h1><p>Cairo</p>') : new Response('', { status: 404 });
+      }) as typeof fetch;
+
+      await new QwenSearchDriver({ fetchImpl, verifier: { fetchImpl, lookup: async () => [{ address: '93.184.216.34' }] } })
+        .discover({ ...QUERY, limit: 1 } as DiscoveryQuery, { maxSearchCalls: 4 });
+
+      assert.doesNotMatch(prompts[0] ?? '', /القاهرة/);
+      assert.match(prompts[2] ?? '', /Cairo, Egypt \(القاهرة\)/);
+    });
+  });
+});
+
+describe('a call that fails mid-run', () => {
+  test('keeps the leads earlier calls already verified', async () => {
+    // Live: one failed call threw away a whole run's paid, verified work.
+    await withKey(async () => {
+      let calls = 0;
+      const fetchImpl = (async (input: string | URL) => {
+        const url = String(input);
+        if (url.includes('/api/v1/services/aigc/')) {
+          calls += 1;
+          if (calls > 1) return new Response(JSON.stringify({ code: 'InternalError', message: 'boom' }), { status: 500 });
+          return new Response(JSON.stringify({ output: { choices: [{ message: { content: [{ text: JSON.stringify({ companies: [{ companyName: 'Zooba', website: 'https://zooba.example.com/' }] }) }] } }] }, usage: {} }), { status: 200 });
+        }
+        return url === 'https://zooba.example.com/' ? new Response('<h1>Zooba</h1><p>Cairo</p>') : new Response('', { status: 404 });
+      }) as typeof fetch;
+
+      const result = await new QwenSearchDriver({ fetchImpl, verifier: { fetchImpl, lookup: async () => [{ address: '93.184.216.34' }] } })
+        .discover(QUERY, { maxSearchCalls: 3 });
+
+      assert.deepEqual(result.candidates.map(item => item.companyName), ['Zooba']);
+      assert.match(String(result.requestPayload.stoppedEarly), /later call failed/);
+    });
+  });
+});
+
+describe('answers not shaped as asked', () => {
+  test('a bare list of companies is read, not failed as invalid JSON', async () => {
+    // Live: DeepSeek models answer [{...}] instead of {"companies":[...]}.
+    const { companiesFromAnswer } = await import('./qwen-search.js');
+    assert.equal(companiesFromAnswer('[{"companyName":"Zooba","website":"https://zooba.example.com/"}]').length, 1);
+    assert.equal(companiesFromAnswer('```json\n[{"companyName":"Zooba","website":"zooba.example.com"}]\n```').length, 1);
+    assert.equal(companiesFromAnswer('{"companies":[{"companyName":"Zooba","website":"zooba.example.com"}]}').length, 1);
+    assert.equal(companiesFromAnswer('Here are [2] picks: {"companies":[{"companyName":"Zooba","website":"zooba.example.com"}]}').length, 1);
+    assert.throws(() => companiesFromAnswer('no companies here'));
+    assert.throws(() => companiesFromAnswer('{"results":[]}'));
+  });
+
+  test('a batch answered as a bare list produces leads end to end', async () => {
+    await withKey(async () => {
+      const fetchImpl = (async (input: string | URL) => {
+        const url = String(input);
+        if (url.includes('/api/v1/services/aigc/')) {
+          const text = '[{"companyName":"Zooba","website":"https://zooba.example.com/"}]';
+          return new Response(JSON.stringify({ output: { choices: [{ message: { content: [{ text }] } }] }, usage: {} }), { status: 200 });
+        }
+        return url === 'https://zooba.example.com/' ? new Response('<h1>Zooba</h1><p>Cairo</p>') : new Response('', { status: 404 });
+      }) as typeof fetch;
+
+      const result = await new QwenSearchDriver({ fetchImpl, verifier: { fetchImpl, lookup: async () => [{ address: '93.184.216.34' }] } })
+        .discover({ ...QUERY, limit: 1 } as DiscoveryQuery, { maxSearchCalls: 2 });
+      assert.deepEqual(result.candidates.map(item => item.companyName), ['Zooba']);
+    });
+  });
+});
+
+describe('models that refuse the default parameters', () => {
+  test('a model that must keep thinking on is asked again with it on, and remembered', async () => {
+    // Live: qwen3.8-2.4t-a95b answers 400 "The value of the enable_thinking parameter is restricted".
+    const mutable = env as Record<string, unknown>;
+    const originalModel = mutable.QWEN_SEARCH_MODEL;
+    mutable.QWEN_SEARCH_MODEL = 'thinking-only-test-model';
+    try {
+      await withKey(async () => {
+        const sentThinkingOff: boolean[] = [];
+        const fetchImpl = (async (input: string | URL, init?: RequestInit) => {
+          const url = String(input);
+          if (url.includes('/api/v1/services/aigc/')) {
+            const parameters = JSON.parse(String(init?.body)).parameters;
+            sentThinkingOff.push(parameters.enable_thinking === false);
+            if (parameters.enable_thinking === false) {
+              return new Response(JSON.stringify({ code: 'InvalidParameter', message: '<400> InternalError.Algo.InvalidParameter: The value of the enable_thinking parameter is restricted to True.' }), { status: 400 });
+            }
+            const text = JSON.stringify({ companies: [{ companyName: 'Zooba', website: 'https://zooba.example.com/' }] });
+            return new Response(JSON.stringify({ output: { choices: [{ message: { content: [{ text }] } }] }, usage: {} }), { status: 200 });
+          }
+          return url === 'https://zooba.example.com/' ? new Response('<h1>Zooba</h1><p>Cairo</p>') : new Response('', { status: 404 });
+        }) as typeof fetch;
+        const verifier = { fetchImpl, lookup: async () => [{ address: '93.184.216.34' }] };
+
+        const first = await new QwenSearchDriver({ fetchImpl, verifier }).discover({ ...QUERY, limit: 1 } as DiscoveryQuery, { maxSearchCalls: 2 });
+        assert.deepEqual(first.candidates.map(item => item.companyName), ['Zooba']);
+        assert.deepEqual(sentThinkingOff, [true, false], 'refused once, then sent with thinking left on');
+
+        await new QwenSearchDriver({ fetchImpl, verifier }).discover({ ...QUERY, limit: 1 } as DiscoveryQuery, { maxSearchCalls: 2 });
+        assert.deepEqual(sentThinkingOff, [true, false, false], 'the next run does not repeat the refused call');
+      });
+    } finally {
+      mutable.QWEN_SEARCH_MODEL = originalModel;
+    }
+  });
+});
+
+describe('companies written in a slightly different shape', () => {
+  test('other key names and null or empty optional fields do not drop a real company', async () => {
+    // Live: whole batches were dropped ("dropped 15, kept 0") by the format check.
+    await withKey(async () => {
+      const fetchImpl = (async (input: string | URL) => {
+        const url = String(input);
+        if (url.includes('/api/v1/services/aigc/')) {
+          const companies = [
+            { name: 'Zooba', url: 'https://zooba.example.com/', size: null, industry: '', location: 'Cairo' },
+            { company_name: 'Kazaz', website_url: 'https://kazaz.example.com/', size: 120 },
+          ];
+          return new Response(JSON.stringify({ output: { choices: [{ message: { content: [{ text: JSON.stringify({ companies }) }] } }] }, usage: {} }), { status: 200 });
+        }
+        if (url === 'https://zooba.example.com/') return new Response('<h1>Zooba</h1><p>Cairo</p>');
+        if (url === 'https://kazaz.example.com/') return new Response('<h1>Kazaz</h1><p>Cairo</p>');
+        return new Response('', { status: 404 });
+      }) as typeof fetch;
+
+      const result = await new QwenSearchDriver({ fetchImpl, verifier: { fetchImpl, lookup: async () => [{ address: '93.184.216.34' }] } })
+        .discover({ ...QUERY, limit: 2 } as DiscoveryQuery, { maxSearchCalls: 1 });
+
+      assert.deepEqual(result.candidates.map(item => item.companyName).sort(), ['Kazaz', 'Zooba']);
+      assert.equal(result.candidates.find(item => item.companyName === 'Kazaz')?.size, '120');
+      assert.equal(result.candidates.find(item => item.companyName === 'Zooba')?.industry, undefined);
+    });
+  });
+
+  test('an entry with no name or no website is still dropped', async () => {
+    await withKey(async () => {
+      const fetchImpl = (async (input: string | URL) => {
+        if (String(input).includes('/api/v1/services/aigc/')) {
+          const companies = [{ name: 'No Site Co' }, { website: 'https://nameless.example.com/' }, 'just a string'];
+          return new Response(JSON.stringify({ output: { choices: [{ message: { content: [{ text: JSON.stringify({ companies }) }] } }] }, usage: {} }), { status: 200 });
+        }
+        return new Response('', { status: 404 });
+      }) as typeof fetch;
+
+      await assert.rejects(
+        new QwenSearchDriver({ fetchImpl, verifier: { fetchImpl, lookup: async () => [{ address: '93.184.216.34' }] } }).discover(QUERY, { maxSearchCalls: 1 }),
+        /no companies matching/,
+      );
     });
   });
 });

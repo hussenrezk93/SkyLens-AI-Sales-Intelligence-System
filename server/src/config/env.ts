@@ -58,7 +58,10 @@ const schema = z.object({
   DATABASE_URL: optionalText,
 
   // --- Auth (used from Part 3 onwards) -------------------------------------
-  JWT_SECRET: z.string().min(32).optional(),
+  // Blank means unset, like every optional here: `.env.example` ships
+  // `JWT_SECRET=` empty, and that line alone used to stop every script that
+  // loads `.env` from starting.
+  JWT_SECRET: optionalText.pipe(z.string().min(32).optional()),
   JWT_ACCESS_TTL: z.string().default('15m'),
   JWT_REFRESH_TTL: z.string().default('30d'),
 
