@@ -86,6 +86,12 @@ const FALLBACK: Filter[] = ['["office"~"^(company|consulting|it)$"]', '["shop"]'
  */
 const CITIES: Array<{ match: RegExp; query: string }> = [
   { match: /alexandria|الاسكندري|الإسكندري|اسكندري/i, query: 'Alexandria, Egypt' },
+  { match: /borg el ?arab|برج العرب/i, query: 'Borg El Arab, Egypt' },
+  // A region, not a single city - the resort strip west of Alexandria. Kept
+  // as its own named place so a campaign for it is not silently folded into
+  // "Alexandria" and searched there instead (see targetPlaces in the search
+  // drivers, which only prompts for what namedCities returns).
+  { match: /north coast|الساحل الشمالي|الساحل الشمالى|\bsahel\b/i, query: 'North Coast, Egypt' },
   { match: /\bcairo\b|القاهر/i, query: 'Cairo, Egypt' },
   { match: /\bgiza\b|الجيز/i, query: 'Giza, Egypt' },
   { match: /mansoura|المنصور/i, query: 'Mansoura, Egypt' },

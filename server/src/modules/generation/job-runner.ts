@@ -47,8 +47,15 @@ const CONCURRENCY: Record<QualityMode, number> = {
  * Discovery over-fetches because merging duplicates (BR-13) and dropping
  * unusable results both shrink the set, and returning fewer leads than asked
  * for is a worse outcome than a little extra search cost.
+ *
+ * Raised from 1.4 after staged live testing (see scripts/TEST-FINDINGS.md)
+ * measured a 5%-60% survival rate from proposed candidate to verified lead
+ * across small/medium/national-scale runs against real targeting - 1.4 was
+ * not close to enough headroom and left most jobs short of what was asked
+ * for. 2.5 is a working estimate from a small number of live samples, not a
+ * measured constant; revisit once real campaign volume exists.
  */
-const OVERFETCH = 1.4;
+const OVERFETCH = 2.5;
 
 /** Jobs currently running in this process, so cancellation can reach them. */
 const running = new Map<string, { cancelled: boolean }>();

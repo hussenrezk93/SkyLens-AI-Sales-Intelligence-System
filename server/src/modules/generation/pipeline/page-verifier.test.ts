@@ -395,3 +395,54 @@ describe('city, not country', () => {
     assert.equal(mentionsLocation('Branches across Cairo and Giza', ['Alexandria']), false);
   });
 });
+
+describe('the North Coast and Egypt beyond Cairo', () => {
+  test('a North Coast site is recognised by the compound it names, but a distance or a marina is not a place', () => {
+    assert.equal(mentionsLocation('Chalets in Marassi, Sidi Abdel Rahman', ['North Coast']), true);
+    assert.equal(mentionsLocation('شاليهات في الساحل الشمالي', ['North Coast']), true);
+    assert.equal(mentionsLocation('5 km from the airport, marina view rooms', ['North Coast']), false);
+    assert.equal(mentionsLocation('فندق على الساحل الشرقي', ['North Coast']), false);
+  });
+
+  test('other Egyptian cities are recognised in Arabic', () => {
+    assert.equal(mentionsLocation('فرعنا في المنصورة', ['Mansoura']), true);
+    assert.equal(mentionsLocation('Our clinic in Tanta', ['Tanta']), true);
+    assert.equal(mentionsLocation('Our clinic in Tanta', ['Mansoura']), false);
+  });
+
+  test('a contact page linked under its own slug is found', async () => {
+    const { candidate: result } = await verifyCandidate(
+      { companyName: 'Kazaz', website: 'https://kazaz.example.com/', evidence: [] },
+      web({
+        'https://kazaz.example.com/': { body: '<h1>Kazaz</h1><a href="/ar/tawasal-maana">تواصل معنا</a>' },
+        'https://kazaz.example.com/ar/tawasal-maana': { body: '<a href="mailto:info@kazaz.example.com">mail</a>' },
+      }),
+    );
+    assert.ok(result);
+    assert.deepEqual(result.contacts, [{ email: 'info@kazaz.example.com' }]);
+  });
+});
+
+describe('what the first 500-lead run dropped', () => {
+  test('a page that stalls while loading is a failed check, not a crash', async () => {
+    // Live: one stalled body aborted a whole Cairo run and its verified leads.
+    const result = await fetchPage('https://slow.example.com/', {
+      lookup: async () => [{ address: '93.184.216.34' }],
+      fetchImpl: (async () =>
+        new Response(new ReadableStream({ start: controller => controller.error(new Error('stalled')) }))) as typeof fetch,
+    });
+    assert.equal(result.ok, false);
+    assert.match(!result.ok ? result.reason : '', /did not finish loading/);
+  });
+
+  test('a compound named with its developer in brackets matches the developer site', () => {
+    assert.equal(mentionsCompany('our communities', 'Marassi (Emaar Misr)', 'www.emaarmisr.com'), true);
+    assert.equal(mentionsCompany('homes and resorts', 'Hacienda Bay (Palm Hills Developments)', 'www.palmhillsdevelopments.com'), true);
+  });
+
+  test('a bracketed branch or plant is never taken for a brand', () => {
+    assert.equal(mentionsCompany('welcome', 'Kazaz (Alexandria Branch)', 'www.branch-directory.example.com'), false);
+    assert.equal(mentionsCompany('welcome', 'Ezz Steel (Borg El Arab Plant)', 'www.someplant.example.com'), false);
+    assert.equal(mentionsCompany('welcome', 'Marassi (Emaar Misr)', 'www.emaar-other.example.com'), false);
+  });
+});

@@ -38,7 +38,7 @@ export interface PublishedContacts {
 }
 
 export type PageResult =
-  | { ok: true; status: number; finalUrl: string; text: string; contacts: PublishedContacts }
+  | { ok: true; status: number; finalUrl: string; text: string; contacts: PublishedContacts; contactLinks: string[] }
   | { ok: false; reason: string };
 
 /**
@@ -69,6 +69,29 @@ export function publishedContacts(html: string): PublishedContacts {
   }
 
   return { phones: [...phones].slice(0, 3), emails: [...emails].slice(0, 3) };
+}
+
+/**
+ * Same-site links a page labels as its contact page, in English or Arabic.
+ * Only links the site itself offers are followed - nothing is guessed here.
+ */
+export function linkedContactPages(html: string, base: URL): string[] {
+  const found = new Set<string>();
+  for (const match of html.matchAll(/<a\b[^>]*?href=["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
+    const href = (match[1] ?? '').trim();
+    if (/^(mailto|tel|javascript|whatsapp):/i.test(href)) continue;
+    if (!/contact|get in touch|get-in-touch|اتصل|تواصل/i.test(`${href.toLowerCase()} ${pageText(match[2] ?? '')}`)) continue;
+    try {
+      const url = new URL(href, base);
+      if (url.hostname !== base.hostname) continue;
+      url.hash = '';
+      found.add(url.toString());
+    } catch {
+      continue;
+    }
+    if (found.size >= 2) break;
+  }
+  return [...found];
 }
 
 const USER_AGENT = 'SkyLensLeadVerifier/1.0 (+company verification; respects robots)';
@@ -169,7 +192,9 @@ export function pageText(html: string): string {
  */
 export async function fetchPage(rawUrl: string, deps: VerifierDeps = {}): Promise<PageResult> {
   const fetchImpl = deps.fetchImpl ?? fetch;
-  const timeoutMs = deps.timeoutMs ?? 8000;
+  // 8s cut off real but slow small-business sites: timeouts were a large share
+  // of the 22% "blocked or unreachable" rejections in the first 500-lead run.
+  const timeoutMs = deps.timeoutMs ?? 12000;
   const maxBytes = deps.maxBytes ?? 400_000;
   const maxRedirects = deps.maxRedirects ?? 3;
 
@@ -215,8 +240,23 @@ export async function fetchPage(rawUrl: string, deps: VerifierDeps = {}): Promis
 
     if (response.status < 200 || response.status >= 300) return { ok: false, reason: `HTTP ${response.status}` };
 
-    const body = await readCapped(response, maxBytes);
-    return { ok: true, status: response.status, finalUrl: url.toString(), text: pageText(body), contacts: publishedContacts(body) };
+    // A page that stalls while its body streams used to throw out of here and
+    // take the whole discovery run - and every lead it had already verified -
+    // down with it. A page that cannot be read is a failed check, nothing more.
+    let body: string;
+    try {
+      body = await readCapped(response, maxBytes);
+    } catch (error) {
+      return { ok: false, reason: `page did not finish loading (${error instanceof Error ? error.name : 'read error'})` };
+    }
+    return {
+      ok: true,
+      status: response.status,
+      finalUrl: url.toString(),
+      text: pageText(body),
+      contacts: publishedContacts(body),
+      contactLinks: linkedContactPages(body, url),
+    };
   }
 
   return { ok: false, reason: 'too many redirects' };
@@ -304,11 +344,37 @@ export function mentionsCompany(text: string, name: string, hostname = ''): bool
   if (fullName.length >= 3 && haystack.includes(fullName)) return true;
 
   const tokens = tokensOf(name);
-  if (tokens.length === 0) return false;
-
   const host = normalise(hostname).replace(/[^\p{L}\p{N}]/gu, '');
-  const found = tokens.filter(token => haystack.includes(token) || (host.length > 0 && host.includes(token)));
-  return tokens.length <= 3 ? found.length === tokens.length : found.length >= Math.ceil(tokens.length * 0.75);
+
+  if (tokens.length > 0) {
+    const found = tokens.filter(token => haystack.includes(token) || (host.length > 0 && host.includes(token)));
+    if (tokens.length <= 3 ? found.length === tokens.length : found.length >= Math.ceil(tokens.length * 0.75)) return true;
+  }
+  return parentBrandOnHost(name, host);
+}
+
+/** Words that describe which part of a company, never which company. */
+const QUALIFIERS = new Set([
+  'branch', 'plant', 'factory', 'campus', 'office', 'offices', 'project', 'projects', 'headquarters', 'center', 'centre',
+  'hospital', 'hotel', 'resort', 'facility', 'facilities', 'فرع', 'مصنع',
+]);
+
+/**
+ * A lead named with its parent brand in brackets - "Marassi (Emaar Misr)",
+ * "Hacienda Bay (Palm Hills Developments)" - on the parent's own site.
+ *
+ * The first 500-lead run rejected these as "does not belong to this company"
+ * although the developer behind the compound is exactly the buyer. The whole
+ * bracketed brand must be carried by the host, and qualifiers such as
+ * "(Alexandria Branch)" or "(Borg El Arab Plant)" never count as a brand.
+ */
+function parentBrandOnHost(name: string, host: string): boolean {
+  if (!host) return false;
+  for (const match of name.matchAll(/\(([^)]+)\)/g)) {
+    const brand = tokensOf(match[1] ?? '').filter(token => !QUALIFIERS.has(token));
+    if (brand.length > 0 && brand.every(token => host.includes(token))) return true;
+  }
+  return false;
 }
 
 // --- A candidate, checked -----------------------------------------------------
@@ -368,6 +434,26 @@ const LOCATION_SIGNS: Record<string, string[]> = {
   // Neighbourhoods and the 03 area code, because a local business's contact
   // page says "Smouha" or "03-5xxxxxx" far more often than "Alexandria".
   alexandria: ['alexandria', 'الاسكندريه', 'اسكندريه', 'smouha', 'سموحه', 'sporting', 'gleem', 'stanley', 'sidi gaber', 'سيدي جابر', 'miami', 'montaza', 'المنتزه', 'agami', 'العجمي', 'borg el arab', 'برج العرب', 'raml', 'محطه الرمل', 'louran', 'loran', 'kafr abdo', '+203', '+20 3'],
+  'borg el arab': ['borg el arab', 'برج العرب', 'new borg el arab', 'برج العرب الجديده'],
+  // A North Coast business's site names the resort compound it is in far more
+  // often than the region itself - "Marassi" or "Hacienda" says North Coast as
+  // clearly as the phrase does, and more often appears on the page.
+  // Only names specific to the coast. Generic words ("marina", "km", bare
+  // "الساحل") appear on almost any hotel page and would pass everything.
+  'north coast': [
+    'north coast', 'الساحل الشمالي', 'sahel', 'sidi abdel rahman', 'سيدي عبد الرحمن', 'سيدي عبدالرحمن', 'ras el hekma',
+    'ras el hikma', 'راس الحكمه', 'marassi', 'hacienda bay', 'hacienda white', 'هاسيندا', 'almaza bay', 'الماظه باي',
+    'fouka bay', 'فوكا باي', 'alamein', 'العلمين', 'marsa matrouh', 'مرسي مطروح', 'sidi heneish', 'dabaa', 'الضبعه',
+  ],
+  giza: ['giza', 'الجيزه', 'dokki', 'الدقي', 'mohandessin', 'المهندسين', 'sheikh zayed', 'الشيخ زايد', '6th of october', 'october city', 'السادس من اكتوبر'],
+  mansoura: ['mansoura', 'المنصوره', 'dakahlia', 'الدقهليه', '+20 50', '+2050'],
+  tanta: ['tanta', 'طنطا', 'gharbia', 'الغربيه', '+20 40', '+2040'],
+  'port said': ['port said', 'بورسعيد', 'بور سعيد', '+20 66', '+2066'],
+  suez: ['suez', 'السويس', 'ain sokhna', 'العين السخنه', '+20 62', '+2062'],
+  ismailia: ['ismailia', 'الاسماعيليه', '+20 64', '+2064'],
+  hurghada: ['hurghada', 'الغردقه', 'el gouna', 'الجونه', 'red sea', 'البحر الاحمر', '+20 65', '+2065'],
+  luxor: ['luxor', 'الاقصر', '+20 95', '+2095'],
+  aswan: ['aswan', 'اسوان', '+20 97', '+2097'],
   'saudi arabia': ['saudi', 'السعوديه', 'riyadh', 'الرياض', 'jeddah', 'جده', '+966'],
   'united arab emirates': ['uae', 'emirates', 'الامارات', 'dubai', 'دبي', 'abu dhabi', 'ابوظبي', '+971'],
   uae: ['uae', 'emirates', 'الامارات', 'dubai', 'دبي', 'abu dhabi', '+971'],
@@ -414,15 +500,26 @@ const FOR_SALE = /this domain (?:name )?(?:is|may be) for sale|buy this domain|d
  * "Egypt". The address is on the contact page, so that is read too - at most
  * two extra fetches, and only for sites the home page did not settle.
  */
-async function showsLocation(site: { text: string; finalUrl: string }, locations: string[], deps: VerifierDeps): Promise<boolean> {
+async function showsLocation(site: { text: string; finalUrl: string; contactLinks?: string[] }, locations: string[], deps: VerifierDeps): Promise<boolean> {
   const origin = new URL(site.finalUrl);
   if (mentionsLocation(site.text, locations, origin.hostname)) return true;
 
-  for (const path of ['/contact-us', '/contact']) {
-    const page = await fetchPage(new URL(path, origin).toString(), deps);
+  for (const url of contactPageUrls(site)) {
+    const page = await fetchPage(url, deps);
     if (page.ok && mentionsLocation(page.text, locations)) return true;
   }
   return false;
+}
+
+/**
+ * Where a site's contact page is: the links its home page labels as contact,
+ * then the two common paths. Egyptian and Saudi sites use "/ar/contact",
+ * "/contact-us-2" or an Arabic slug at least as often as "/contact-us".
+ */
+function contactPageUrls(site: { finalUrl: string; contactLinks?: string[] }): string[] {
+  const origin = new URL(site.finalUrl);
+  const guessed = ['/contact-us', '/contact'].map(path => new URL(path, origin).toString());
+  return [...new Set([...(site.contactLinks ?? []), ...guessed])].slice(0, 3);
 }
 
 /**
@@ -434,12 +531,11 @@ async function showsLocation(site: { text: string; finalUrl: string }, locations
  * what it must not do. The company's own site is the right place to read them
  * from, and it has already been fetched to verify the company.
  */
-async function siteContacts(site: { finalUrl: string; contacts: PublishedContacts }, deps: VerifierDeps): Promise<PublishedContacts> {
+async function siteContacts(site: { finalUrl: string; contacts: PublishedContacts; contactLinks?: string[] }, deps: VerifierDeps): Promise<PublishedContacts> {
   if (site.contacts.phones.length > 0 || site.contacts.emails.length > 0) return site.contacts;
 
-  const origin = new URL(site.finalUrl);
-  for (const path of ['/contact-us', '/contact']) {
-    const page = await fetchPage(new URL(path, origin).toString(), deps);
+  for (const url of contactPageUrls(site)) {
+    const page = await fetchPage(url, deps);
     if (page.ok && (page.contacts.phones.length > 0 || page.contacts.emails.length > 0)) return page.contacts;
   }
   return site.contacts;

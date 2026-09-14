@@ -18,3 +18,9 @@ Thumbs.db
 
 # Prisma generated client (recreated by: npm run prisma:generate)
 server/src/generated/
+
+# Live discovery test output - real companies' phones and emails, kept local
+scripts/aggressive-leads*.csv
+scripts/aggressive-results*.json
+scripts/all-models-leads.csv
+scripts/borg-model-comparison.json
