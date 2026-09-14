@@ -1,8 +1,12 @@
-# SkyLens AI Sales Intelligence
+# AI Sales Intelligence *(working name)*
 
-Multi-tenant B2B sales-intelligence platform: lead discovery, enrichment, evidence-backed
-verification, explainable scoring, a sales copilot, adaptive feedback and a governed
-learning loop.
+Multi-tenant, pay-as-you-go B2B sales-intelligence platform **for any business**: lead
+discovery, enrichment, evidence-backed verification, explainable scoring, a sales copilot,
+adaptive feedback and a governed learning loop.
+
+> **Name:** the product name is not decided yet — *AI Sales Intelligence* is a working name.
+> Some code and configuration still say *SkyLens*, the first pilot account; renaming them is
+> planned in [Neutral naming](planning/ai-sales-dashboard/implementation_plan.md#neutral-naming-in-the-existing-code).
 
 Built to the `SkyLens_AI_Sales_BRD_AR_v1.0` business requirements and the
 `SkyLens_AI_Sales_ERD` data model. Section references in the code and in this file
@@ -11,7 +15,8 @@ Built to the `SkyLens_AI_Sales_BRD_AR_v1.0` business requirements and the
 **Contents** — [Getting started](#getting-started) · [Scripts](#scripts) ·
 [API conventions](#api-conventions) · [Endpoints](#endpoints) ·
 [Permissions](#permissions) · [Architecture](#architecture) · [Security](#security) ·
-[Build progress](#build-progress)
+[Build progress](#build-progress) · [Roadmap](#roadmap--whats-planned) ·
+[Discovery test findings](scripts/TEST-FINDINGS.md)
 
 ---
 
@@ -26,8 +31,8 @@ Built to the `SkyLens_AI_Sales_BRD_AR_v1.0` business requirements and the
 | ORM | Prisma 7 with the `pg` driver adapter |
 | Validation | Zod 4 |
 | Logging | Pino |
-| AI | Pluggable — mock, Anthropic or OpenAI |
-| Frontend | React 19 + Vite + Tailwind (owned separately) |
+| AI | Pluggable — Anthropic, OpenAI or Gemini; lead discovery on Alibaba Cloud Model Studio (kimi-k3, deepseek-v4-pro, qwen3.8-max) through one platform key; mock for tests |
+| Frontend | Preview UI in `src/` (React 19 + Vite + Tailwind); the new app in `web/` (Aurora template: React 19 + TypeScript + MUI 7), being adapted |
 
 ---
 
@@ -64,10 +69,12 @@ Two values must be filled in before the API will start doing useful work:
 | `DATABASE_URL` | `postgresql://skylens:PASSWORD@127.0.0.1:5432/skylens_sales?schema=public` |
 | `JWT_SECRET` | `node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"` |
 
-Running the app needs a Gemini key: set `AI_PROVIDER=gemini` and `GEMINI_API_KEY` (see
-[AI provider](#ai-provider)). The same key powers live lead discovery, which uses Google
-Search grounding — **that part needs billing enabled on the Google account**; on a free
-key it answers 429 and every generation job fails. The mock provider is test-only.
+Running the app needs an AI key for brain structuring, the copilot and feedback: set
+`AI_PROVIDER` and its key (see [AI provider](#ai-provider)). Live lead discovery uses
+**Alibaba Cloud Model Studio** when `QWEN_API_KEY` is set (`DISCOVERY_PROVIDER=qwen`), or
+Gemini with Google Search grounding otherwise — Gemini search **needs billing enabled on the
+Google account**; on a free key it answers 429. See [Discovery](#discovery). The mock provider
+is test-only.
 
 ### 4. Migrate and seed
 
@@ -95,6 +102,16 @@ npm.cmd run dev
 Run the API alone with `npm.cmd run dev:server`. Confirm it is wired to the database by
 opening `http://127.0.0.1:3001/api/v1/ready`: it reports database latency, or 503 if the
 connection is down.
+
+The new app in `web/` — the Aurora Free template (MIT), being adapted per the
+[plan](planning/ai-sales-dashboard/implementation_plan.md) — has its own dependencies:
+
+```powershell
+cd web
+Copy-Item .env.example .env
+npm.cmd ci
+npm.cmd run dev    # http://localhost:5005
+```
 
 ---
 
@@ -777,9 +794,27 @@ sources (FR-DD-06, BRD 10).
 
 ### Discovery
 
-`WEB_SEARCH` is live: `drivers/gemini-search.ts` asks Gemini to find companies with Google
-Search grounding switched on. It is the only registered driver; any other connector fails
-rather than returning something invented.
+Two live sources are registered in `drivers/registry.ts`:
+
+- **`WEB_SEARCH`** — `drivers/qwen-search.ts` when `QWEN_API_KEY` is set (or
+  `DISCOVERY_PROVIDER=qwen`): a Model Studio model with web search proposes companies, and
+  **every proposal is checked by fetching its website** (`pipeline/page-verifier.ts`) — the
+  site must load, name the company and show the target place, or the company is dropped.
+  Without a Qwen key, `drivers/gemini-search.ts` uses Gemini with Google Search grounding,
+  described below.
+- **`MAPS_BUSINESS_DATABASE`** — `drivers/osm-places.ts`: real mapped businesses from
+  OpenStreetMap, free and keyless.
+
+Any other connector fails rather than returning something invented.
+
+**Measured on live 500-lead searches across Egypt** ([findings](scripts/TEST-FINDINGS.md)):
+kimi-k3 found 129 verified leads, deepseek-v4-pro 100, deepseek-v4-flash 63 and qwen3.8-max 58
+(the last before later driver fixes); all four combined gave 248 unique leads, at
+$0.029–0.039 per verified lead. The planned routing warms up on kimi-k3 + deepseek-v4-pro and
+moves mature target groups to qwen3.8-max — see the
+[model routing plan](planning/ai-sales-dashboard/model_routing.md).
+
+The Gemini driver, for reference:
 
 Search being enabled does not stop a model writing a plausible URL it never visited, and
 FR-VF-06 treats a sourced claim as verification. So every evidence item must cite a page
@@ -1055,6 +1090,24 @@ Everything else is implemented and covered by a test that names the criterion.
 - [x] **Part 9 — Learning engine**: pattern aggregation, Admin governance, accepted rules applied
 - [x] **Part 10 — Dashboard and KPIs**: the five BRD 7.14 domains and the headline accuracy KPI (metrics only; presentation awaits the frontend design)
 - [x] **Part 11 — API documentation**: OpenAPI 3.1 generated from the schemas, checked against the router
+- [x] **Part 12 — Discovery hardening**: Model Studio driver, OpenStreetMap source, website verification, per-model parameter handling, staged and 500-lead live tests ([findings](scripts/TEST-FINDINGS.md))
 
-**The MVP backend is complete.** What remains is the frontend, and the source connectors
-BRD section 16 defers to technical design.
+**The MVP backend is complete.** What remains is the new app and the product modules below.
+
+---
+
+## Roadmap — what's planned
+
+Planned in [`planning/ai-sales-dashboard/`](planning/ai-sales-dashboard/implementation_plan.md)
+on branch `dev`. Open decisions are marked *User Review Required* in each document.
+
+| Area | What it adds | Plan |
+|---|---|---|
+| **New app** | Aurora-based customer app in `web/` — Arabic RTL and English, light and dark, the template's look kept | [implementation plan](planning/ai-sales-dashboard/implementation_plan.md) · [UI/UX](planning/ai-sales-dashboard/ui_ux_design.md) · [sitemap](planning/ai-sales-dashboard/sitemap.md) · [system flow](planning/ai-sales-dashboard/system_flow.md) |
+| **Smart Setup** | A base form, then one adaptive question at a time from a small model, producing the Company Brain JSON, first target groups and a business brief | [smart_setup.md](planning/ai-sales-dashboard/smart_setup.md) |
+| **Target groups & accuracy** | Saved, versioned customer groups; an accuracy bar per group that moves with each campaign's sales outcomes; evidence-based refinements | [target_groups_accuracy.md](planning/ai-sales-dashboard/target_groups_accuracy.md) |
+| **Campaign manager** | Meta-Ads-Manager-style campaign groups → campaigns → runs, performance table, bulk actions, budget caps | [campaign_manager.md](planning/ai-sales-dashboard/campaign_manager.md) |
+| **Model routing** | Warm-up on kimi-k3 + deepseek-v4-pro until a group has data and a good score, then an automatic switch to qwen3.8-max for quality campaigns | [model_routing.md](planning/ai-sales-dashboard/model_routing.md) |
+| **Platform account** | One provider key for every account; a main wallet that pays the provider and allocates credit; shared-key protection; reconciliation | [platform_account.md](planning/ai-sales-dashboard/platform_account.md) |
+| **Billing** | Pay-as-you-go account wallets priced on real provider cost plus margin — test mode first, real payments after testing | [billing.md](planning/ai-sales-dashboard/billing.md) |
+| **Test environment** | The real system locally with spend guards and a twelve-scenario acceptance walk-through | [test_environment.md](planning/ai-sales-dashboard/test_environment.md) |

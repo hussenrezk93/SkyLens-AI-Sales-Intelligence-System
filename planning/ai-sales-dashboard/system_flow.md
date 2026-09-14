@@ -1,4 +1,4 @@
-# SkyLens AI Sales Dashboard — System Flow
+# AI Sales Intelligence *(working name)* — System Flow
 
 How the screens, the two roles and the `/api/v1` backend interact. Every rule referenced
 (BR-xx, FR-xx, AC-xx) is already enforced by the backend; the UI makes it visible.
@@ -141,6 +141,62 @@ flowchart LR
 Simulated leads are excluded by default and the page states which way numbers were computed
 (`range.includesSimulated`).
 
+## 7. Smart Setup (new account)
+
+```mermaid
+flowchart TD
+  A[Sign in — account has no brain] --> B[/setup — base form/]
+  B --> C[POST /setup/sessions]
+  C --> D[Question card + live profile panel]
+  D --> E[POST /setup/sessions/:id/answer]
+  E --> F{required knowledge ≥ 0.7<br/>and ≥ 6 questions?}
+  F -- no, < 15 questions --> D
+  F -- yes, or user finishes --> G[POST /setup/sessions/:id/finish]
+  G --> H[Review: brief + editable profile + suggested target groups]
+  H --> I[POST /setup/sessions/:id/apply]
+  I --> J[Brain · services · target groups v1 saved → Dashboard]
+  E -. model fails twice .-> K[Next question from the built-in bank]
+  K --> D
+```
+
+Detail: [smart_setup.md](smart_setup.md).
+
+## 8. Campaign group run with money
+
+```mermaid
+flowchart TD
+  A[Create flow: group → campaigns → review] --> B[Publish — campaigns Ready]
+  B --> C[Generate one, or Run all ready]
+  C --> D{wallet · account limit · group cap · campaign cap}
+  D -- short --> E[402 BUDGET_EXCEEDED — names the layer]
+  D -- clear --> F[HOLD estimate × 1.2 → job starts]
+  F --> G[Live run: stages, leads arrive]
+  G --> H{actual cost reaching the hold?}
+  H -- yes --> I[Stop at stage boundary → Partial · add funds · retry remaining]
+  H -- no --> J[Completed]
+  I --> K[CHARGE capped price + HOLD_RELEASE]
+  J --> K
+```
+
+Detail: [campaign_manager.md](campaign_manager.md), [billing.md](billing.md).
+
+## 9. Findings → target group accuracy → refinement
+
+```mermaid
+flowchart LR
+  O[Outcome recorded on a lead] --> E[Accuracy event for the lead's<br/>target group, version and campaign]
+  E --> B[Accuracy bar moves · delta · history]
+  O --> S[Learning signals scoped to the group]
+  R[Run rejections · wrong-fit reasons] --> S
+  S --> G[Suggestion with evidence]
+  G -- Accept --> V[New group version]
+  V --> N[New / duplicated campaigns use it]
+  N --> O
+  G -- Dismiss --> X[Not proposed again for this evidence]
+```
+
+Detail: [target_groups_accuracy.md](target_groups_accuracy.md).
+
 ## Error handling (all flows)
 
 | API `code` | What the user sees |
@@ -150,6 +206,6 @@ Simulated leads are excluded by default and the page states which way numbers we
 | `FORBIDDEN` | The action was hidden already; if reached anyway, *You don't have access to this* |
 | `NOT_FOUND` | *This item doesn't exist or isn't available to you* (cross-tenant is deliberately a 404) |
 | `CONFLICT` / `UNPROCESSABLE` | The API's `message` / `messageAr`, with the next step |
-| `BUDGET_EXCEEDED` | Reason, estimate, spent and both ceilings; admins get a link to Budget |
+| `BUDGET_EXCEEDED` | Which layer stopped it (wallet, account limit, group cap, campaign cap), the estimate and the headroom; admins get a link to Billing, sales users *ask your admin* |
 | `RATE_LIMITED` | *Too many attempts — try again shortly* |
 | `UPSTREAM_UNAVAILABLE` / `INTERNAL_ERROR` | *Something went wrong on our side* + Retry + request id |

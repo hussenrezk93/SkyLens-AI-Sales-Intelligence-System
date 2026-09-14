@@ -1,189 +1,242 @@
-# SkyLens AI Sales Dashboard — Implementation Plan
+# AI Sales Intelligence *(working name)* — Implementation Plan
 
 ## Goal Description
 
-Replace the plain preview UI in `src/` (six Tailwind views written "to make what the API does
-visible, expected to be replaced once a real design arrives") with a simple, professional,
-animated dashboard built from the **Aurora Free** admin template
-(`C:\Personal\Data\Draft projects\templates\aurora-free-1.0.0`, MIT licensed).
+Build the customer app for a multi-tenant, pay-as-you-go **AI sales intelligence platform for
+any business** — a simple, premium, lightly animated workspace on the **Aurora Free** admin
+template (MIT), keeping Aurora's layout, components, colours and visual language exactly, and
+wiring every screen to the `/api/v1` backend.
 
-The template's source is kept — layout, theme system, MUI component overrides, ECharts
-wrappers, router — and adapted to SkyLens: our brand tokens, Arabic/English with real RTL,
-our permission model, and every screen wired to the existing `/api/v1` backend. No new
-product features: the dashboard exposes what the backend already does, better.
+The product name is **not decided**. Until it is, the app uses the working name
+*AI Sales Intelligence* and Aurora's own palette, with every brand-specific value in one file
+(`web/src/config/branding.ts`). SkyLens, the agency whose services drove the discovery tests, is
+the **first pilot account**, not the product.
 
-Success looks like: a sales user signs in, sees the live KPIs animate in, opens a campaign,
-presses Generate, watches leads arrive, opens a lead, reads its evidence and copilot advice,
-records the call outcome and answers the feedback — in either language, on desktop or phone.
+It covers two scopes:
+
+1. **Dashboard over what the backend already does** — KPIs, leads, copilot, outcomes,
+   feedback, learning, company brain, admin.
+2. **New product modules**, each planned in detail:
+
+| Module | What it adds | Detail |
+|---|---|---|
+| **Smart Setup** | A base form, then one adaptive question at a time from a simple model, producing the business JSON and a written brief | [smart_setup.md](smart_setup.md) |
+| **Target Groups & Accuracy** | Saved, versioned customer groups with an accuracy bar that moves with each campaign's findings, and evidence-based refinements | [target_groups_accuracy.md](target_groups_accuracy.md) |
+| **Campaign Manager** | Meta-Ads-Manager-style campaign groups → campaigns → runs, performance table, bulk actions, budget caps | [campaign_manager.md](campaign_manager.md) |
+| **Model Routing** | Warm-up on kimi-k3 + deepseek-v4-pro until a group has data and a good score, then an automatic switch to qwen3.8-max for quality campaigns | [model_routing.md](model_routing.md) |
+| **Platform Account** | One main provider key for every account, a main wallet that pays the provider and allocates credit, account wallets, reconciliation | [platform_account.md](platform_account.md) |
+| **Billing** | Pay-as-you-go account wallets on real provider costs plus margin — test mode now, real payments after testing | [billing.md](billing.md) |
+| **Test Environment** | The real system running locally with spend guards and an acceptance walk-through | [test_environment.md](test_environment.md) |
+
+**The Aurora source is already in `web/`** (copied without `node_modules`; `npm ci` and
+`npm run build` succeed as-is), so Phase 1 starts by adapting it.
+
+## Decisions confirmed
+
+| Date | Decision |
+|---|---|
+| 2026-09-14 | Separate `web/` app, built into the repo-root `dist/` that Express already serves; old `src/` preview removed at parity |
+| 2026-09-14 | Read-only `GET /dashboard/trends?bucket=day\|week` for trend charts |
+| 2026-09-14 | Light theme by default, dark via the app-bar toggle |
+| 2026-09-14 | Removed from Aurora: sign-up, notifications, search box, settings panel / colour presets / font picker, Pro CTA, demo menu, documentation link |
+| 2026-09-14 | Aurora's exact look — layout, spacing, components, colours, motion; Cairo added for Arabic |
+| 2026-09-14 | **For all businesses; name to be decided** — working name, Aurora palette, one branding file |
+| 2026-09-14 | **Discovery models:** kimi-k3 + deepseek-v4-pro for the first campaigns, then an automatic switch once data and scores are good |
+| 2026-09-14 | **One main API key** owned by the platform, routed to every account; a main wallet funds the provider and routes credit to account wallets |
 
 > [!IMPORTANT]
-> **User Review Required — where the new app lives.**
-> **Recommendation: a separate `web/` app** (its own `package.json`, TypeScript, ESLint, MUI),
-> built into the repo-root `dist/` so the Express server keeps serving it exactly as it
-> serves the preview today (`server/src/app.ts` → `mountSpa`). The old `src/` preview stays
-> runnable until the new app reaches parity, then is deleted with its Tailwind dependencies.
-> *Why not replace `src/` in place:* Aurora brings TypeScript, path aliases, ESLint/Prettier
-> config and ~20 dependencies; mixing them into the root package (which is also the API
-> server's package) would tangle frontend and backend builds and break the working preview
-> on day one.
-
-> [!IMPORTANT]
-> **User Review Required — trend charts need one small backend addition.**
-> `GET /dashboard` returns totals for a period, not time series — the backend deliberately
-> left "time buckets for charts" until a design existed (README, *Dashboard and KPIs*).
-> An animated dashboard without any trend line looks static. **Recommendation:** add one
-> read-only endpoint, `GET /dashboard/trends?bucket=day|week`, returning leads generated,
-> qualified and outcomes per bucket, in Phase 2. Without it, Phase 2 ships totals, rings,
-> bars and funnels only.
-
-> [!IMPORTANT]
-> **User Review Required — light or dark by default.**
-> The SkyLens website ships both modes (`skylens-v2/src/styles/index.css`). **Recommendation:
-> light by default, dark via the app-bar toggle** — a sales team reads long tables of leads
-> for hours, and light mode is easier on dense tabular text. The orange accent works in both.
-
-> [!IMPORTANT]
-> **User Review Required — template features removed.** Aurora demo parts with no SkyLens
-> backend are removed rather than faked: Sign-up page (accounts are created by an admin via
-> `POST /users`), notifications menu (no notifications API), global search box (no search
-> endpoint yet), settings panel / colour presets / font picker, the "Upgrade to Pro" CTA,
-> the multi-level demo menu and the documentation link. Confirm none of these are wanted.
+> **User Review Required — open decisions, each with a recommendation in its document:**
+>
+> | # | Decision | Recommendation | Where |
+> |---|---|---|---|
+> | 1 | Confirm the Quality model after warm-up is qwen3.8-max (for some campaigns, not all) | As planned; re-test it first | [model_routing.md](model_routing.md) |
+> | 2 | Switch thresholds, and whether customers see model names | Starting values in the doc; show plan names only | [model_routing.md](model_routing.md) |
+> | 3 | Turn off *Free Quota Only* on the main provider account | Yes, with a provider spend alert and platform caps | [platform_account.md](platform_account.md) |
+> | 4 | Scheduled / automatic runs (BR-12 forbids today) | Keep manual; add *Run all ready campaigns* | [campaign_manager.md](campaign_manager.md) |
+> | 5 | Read the customer's website during setup | Yes, with a visible checkbox | [smart_setup.md](smart_setup.md) |
+> | 6 | Setup question model, and whether setup is charged | Live-test both flash models; setup free | [smart_setup.md](smart_setup.md) |
+> | 7 | Auto-accept target-group refinements | Off — a person accepts | [target_groups_accuracy.md](target_groups_accuracy.md) |
+> | 8 | Pricing model, multiplier, per-lead cap, trial credit | Metered with a per-lead cap | [billing.md](billing.md) |
+> | 9 | A platform staff role | Separate `PLATFORM_ADMIN` role | [billing.md](billing.md) |
+> | 10 | Payment provider, currency, tax — before the payments phase | Decide after testing | [billing.md](billing.md) |
+> | 11 | Docker or native Postgres for local testing | Docker | [test_environment.md](test_environment.md) |
+> | 12 | The product name, logo and brand colour | Decide before public launch; one-file change | this document |
 
 ## Architecture & Core Components
 
-**App shell (from Aurora, adapted)**
-- `MainLayout` — collapsible side nav (300 / 136 px), app bar, content area. The nav is
-  generated from `routes/sitemap.ts`, filtered by `user.permissions` (the README's rule:
-  check the permission string, never infer capability from `role`).
-- App bar — language toggle (EN / العربية), light/dark toggle, profile menu (name, company,
-  role, *Account*, *Sign out*).
-- `AuthLayout` — sign-in screen only.
-- `SimulationBanner` — site-wide warning when the backend reports simulated AI (BR-05),
-  ported from the preview's `SimulationNotice`.
+**Shell (Aurora, adapted)** — `MainLayout` with the collapsible side nav generated from a
+permission-filtered sitemap; app bar with wallet status, language, theme and profile menu;
+`AuthLayout` for sign-in and the full-screen Smart Setup; site-wide `SimulationBanner` (BR-05).
+A separate **Platform** section appears only for platform staff.
 
-**Providers (root, before any screen)**
-- `SettingsProvider` (Aurora) — nav collapse, theme mode.
-- `LocaleProvider` (new) — language state, `document.documentElement.dir/lang`, adopts the
-  account's language on sign-in (BRD 7.2), persists the user's pick.
-- `ThemeProvider` (Aurora, extended) — SkyLens palette, per-language font family, and an
-  Emotion cache with `stylis-plugin-rtl` switched by direction (Aurora Free has no RTL cache —
-  RTL is a Pro feature — so this is added, not ported).
-- `SessionProvider` (new) — session state, sign-in/out, permission helper `can()`.
-- Data fetching: **TanStack Query** — caching, background refetch, polling for running jobs,
-  and loading/error states for free, so every screen gets the four states consistently.
+**Providers, at the root before any screen:** `SettingsProvider` (Aurora: nav, theme mode) ·
+`LocaleProvider` (new: language, `<html lang dir>`, account language on sign-in) ·
+`ThemeProvider` (Aurora palette + branding config + per-language font + Emotion RTL cache) ·
+`SessionProvider` (new: session, `can(permission)`, platform role) · TanStack Query (server
+state, polling, consistent loading and error states).
 
-**API layer (`web/src/api/`)** — a TypeScript port of `src/api.js`, one module per backend
-area (`auth`, `company`, `brain`, `services`, `connectors`, `campaigns`, `jobs`, `leads`,
-`outcomes`, `feedback`, `learning`, `budget`, `dashboard`, `users`), sharing one `request()`
-helper that keeps the preview's hard-won behaviour exactly:
-- access token in memory + storage; **single-flight refresh** on 401 (concurrent 401s share
-  one rotation, because presenting a spent refresh token revokes every session);
-- `ApiError` carrying the stable `code`, `messageAr`, `details` and `requestId`;
-- user-facing error copy from `messageAr` / `message` by language, never a raw status.
+**API layer (`web/src/api/`)** — TypeScript port of `src/api.js` (single-flight token refresh,
+`ApiError` with `code`, `messageAr`, `requestId`), one module per area: auth, company, brain,
+setup, target groups, campaign groups, campaigns, jobs, leads, outcomes, feedback, learning,
+billing, dashboard, reports, users, connectors, platform.
 
-**Animation layer** — GSAP is already an Aurora dependency but unused in its source. A small
-set of shared primitives (see `ui_ux_design.md`): route-enter stagger, KPI count-up, chart
-draw-in via ECharts' own animation, live job-progress transitions. All disabled under
-`prefers-reduced-motion`.
+**AI access** — all provider calls go through the platform's main key on the server; accounts
+never hold keys. The job runner asks the **model router** which discovery plan and connectors a
+run uses, records it on the job, and every call's cost is logged per account
+([platform_account.md](platform_account.md), [model_routing.md](model_routing.md)).
+
+**Backend additions** (Express modules in the existing style — Zod schemas, tenant scoping,
+tests beside the code):
+
+| Module | New tables / columns | Endpoints |
+|---|---|---|
+| `setup` | `setup_sessions`, `setup_questions` | `/setup/sessions/*` |
+| `target-groups` | `target_groups` (+ discovery plan), `target_group_versions`, `target_group_accuracy_events` | `/target-groups/*` |
+| `campaign-groups` | `campaign_groups`; campaigns + `group_id`, `target_group_id`, `target_group_version`, `budget_cap`, `pinned_plan`, `PAUSED` | `/campaign-groups/*`, campaign lifecycle, `/reports/performance` |
+| `generation` | `model_routing_events`; jobs + `model_plan`; platform web-search connectors per model; driver reads the model from the connector | `/target-groups/:id/discovery-plan` |
+| `billing` | `wallets`, `ledger_entries`, `price_books`; usage + `customer_price` | `/billing/*` |
+| `platform` | `provider_accounts`, `platform_ledger_entries`, `reconciliation_runs`; `PLATFORM_ADMIN` role | `/platform/*` |
+| `dashboard` | — | `/dashboard/trends` |
+| `learning` | signals/insights + `target_group_id` | scoped suggestions |
+
+**Motion** — GSAP (in Aurora) and ECharts' own animation, used sparingly: route-enter fade,
+KPI count-up, accuracy-bar sweep, live progress, question-card slide. Off under reduced motion.
 
 ## Technology Stack Alignment
 
 | Concern | Choice | Source |
 |---|---|---|
-| Framework | React 19 + TypeScript + Vite 7 | Aurora (matches repo's React 19 / Vite 7) |
-| UI kit | MUI 7 (+ `@mui/x-data-grid` for lead tables) | Aurora |
-| Charts | ECharts 6 via `echarts-for-react` | Aurora |
-| Animation | GSAP 3 + `@gsap/react` | Aurora (dependency, currently unused) |
-| Routing | React Router 7 | Aurora |
-| Icons | Iconify (Material Symbols) | Aurora |
-| RTL | `@emotion/cache` + `stylis-plugin-rtl` | **new** |
-| Server state | `@tanstack/react-query` | **new** |
-| i18n | Port of `src/i18n.jsx` dictionary to TypeScript (English strings as keys, as today) | existing |
-| Tests | Vitest + React Testing Library + MSW | **new** (the repo has no frontend tests) |
-| Backend | Existing Express 5 API at `/api/v1`, unchanged except the optional trends endpoint | existing |
+| Framework | React 19 + TypeScript + Vite 7 | Aurora |
+| UI kit | MUI 7, `@mui/x-data-grid` (MIT community edition) | Aurora |
+| Charts / animation | ECharts 6 · GSAP 3 + `@gsap/react` | Aurora |
+| Routing / icons | React Router 7 · Iconify | Aurora |
+| RTL | `@emotion/cache` + `stylis-plugin-rtl` | new |
+| Server state | `@tanstack/react-query` | new |
+| i18n | Port of `src/i18n.jsx` (English strings as keys) | existing |
+| Tests | Vitest + React Testing Library + MSW | new |
+| Backend | Express 5, Prisma 7, PostgreSQL 18, Zod 4, undici | existing |
+| AI provider | Alibaba Cloud Model Studio (Singapore) through one main key: kimi-k3, deepseek-v4-pro, qwen3.8-max, plus flash models for setup | existing key |
 
-Dev: Vite on `127.0.0.1:5173` proxying `/api` to `127.0.0.1:3001`, same as the preview's
-`vite.config.js`, so `npm run dev` keeps working.
+## Aurora Source Map (`web/src`)
+
+**Keep as-is:** `theme/*` (components, palette, shadows, typography, styles),
+`components/base/*`, `components/styled/*`, `components/loading/*`, `components/pagination/*`,
+`helpers/echart-utils.ts`, `hooks/*`, `lib/utils.ts`, `layouts/main-layout/sidenav/*`,
+`layouts/main-layout/footer`, `providers/BreakpointsProvider.tsx`, `reducers/SettingsReducer.ts`.
+
+**Adapt:**
+
+| File | Change |
+|---|---|
+| `config/branding.ts` (new) | Working name (EN/AR), placeholder logo, primary palette key |
+| `providers/ThemeProvider.tsx` | `direction` + RTL Emotion cache; Plus Jakarta Sans / Cairo by language; primary from branding |
+| `providers/SettingsProvider.tsx`, `config.ts` | Drop font picker and demo credentials; add theme mode |
+| `routes/paths.ts`, `sitemap.ts`, `router.tsx` | Product routes ([sitemap.md](sitemap.md)), permission tags, platform section, guards |
+| `layouts/main-layout/common/AppbarActionItems.tsx` | Wallet status · language · theme · profile only |
+| `layouts/main-layout/common/LanguageMenu.tsx` | English / العربية only |
+| `layouts/main-layout/common/ProfileMenu.tsx` | Real session: name, account, role, Account, Sign out |
+| `components/common/Logo.tsx` | Placeholder logo and name from branding |
+| `pages/authentication/Login.tsx` + `LoginForm` | `POST /auth/login`, API errors in both languages |
+| `layouts/auth-layout` | Also hosts Smart Setup |
+| `index.html` | Working-name title, Cairo font, no demo metadata |
+| `vite.config.ts` | Proxy `/api` → `127.0.0.1:3001`; `base: '/'`; output to root `dist/` |
+| `.env` / `.env.example` | Local asset base (the template loads assets from a remote GitHub Pages URL) |
+| `package.json` | Neutral package name; remove `gh-pages` deploy scripts |
+
+**Reuse as patterns, then replace the demo content:**
+
+| Aurora piece | Becomes |
+|---|---|
+| `dashboards/analytics/kpi/AnalyticKPI` | `KpiCard` |
+| `user-engagement/UserEngagementChart` | Leads trend chart |
+| `top-campaigns/TopCampaignsChart` | Campaign performance chart |
+| `user-by-country/UserByCountryTable` | Leads by city |
+| `sections/user-table` | Campaign Manager, Leads, Transactions and platform grids |
+| `sections/account` tabs | Account, Billing and Settings tabs |
+| `data/countries.ts` | Country picker |
+
+**Remove:** `pages/authentication/Signup.tsx`, `sections/authentications/SignupForm`,
+`pages/others/Starter.tsx`, `pages/users/UserList.tsx`, `data/users.tsx`, `data/dashboard.tsx`,
+`sections/notification/*`, `common/NotificationMenu.tsx`, `data/notifications.tsx`,
+`common/search-box/*`, `components/settings-panel/*`, `providers/SettingsPanelProvider.tsx`,
+`data/color-presets.ts`, `common/ProSnackbar.tsx`, `analytics/cta/ProPlanCTA.tsx`,
+`common/PromoCard.tsx`, store and documentation links in `lib/constants.ts`, `pnpm-lock.yaml`,
+demo images in `public/assets`.
+
+## Neutral Naming in the Existing Code
+
+The backend and preview still say *SkyLens*. Renamed in Phase 1 to the working name:
+
+| Where | Current | Note |
+|---|---|---|
+| `server/src/app.ts`, `modules/health/health.routes.ts`, `docs/docs.routes.ts`, `docs/openapi.ts`, `index.ts` | "SkyLens AI Sales Intelligence" | Display names |
+| `server/src/core/logger.ts` | `skylens-sales-api` | Log service name |
+| `server/src/core/tokens.ts` | issuer `skylens-sales-api`, audience `skylens-sales-app` | Changing these ends existing sessions — do it once, before real users |
+| `config/env.ts`, `page-verifier.ts`, `.env*.example` | `SkyLensLeadDiscovery`, `SkyLensLeadVerifier` user agents | Websites should see the product's real name — change when the name is final |
+| `package.json` | `skylens-ai-sales-intelligence` | Package name and description |
+| `.env*.example`, README | `skylens` database role and database | Optional; renaming needs a matching DB change |
+| `prisma/seed.ts` | "SkyLens Media Agency" demo tenant | Becomes a generic demo agency |
+
+The BRD and ERD file names (`SkyLens_AI_Sales_BRD_AR_v1.0`, `SkyLens_AI_Sales_ERD`) stay — they
+are the source documents' real names.
 
 ## Proposed File Structure
 
 ```
-web/
-  package.json · vite.config.ts · tsconfig.json · eslint.config.mjs · LICENSE.md (Aurora MIT notice)
-  index.html                     # Montserrat + Cairo fonts, lang/dir set at runtime
-  public/assets/                 # SkyLens logo, favicon (Aurora demo images removed)
+web/                                   # Aurora source, adapted
   src/
-    main.tsx · App.tsx
-    api/                         # request.ts, session.ts, errors.ts, one module per area, types.ts
-    i18n/                        # ar.ts (ported dictionary), useT.ts, LocaleProvider.tsx
-    providers/                   # Settings, Theme (+ RTL cache), Session, Query
-    theme/                       # Aurora theme, palette re-pointed to SkyLens tokens
-    layouts/main-layout/ · layouts/auth-layout/     # Aurora, trimmed
-    routes/                      # paths.ts, sitemap.ts (permission-tagged), router.tsx, RequirePermission.tsx
+    config/branding.ts                 # name, logo, primary colour — the one brand file
+    api/                               # request, session, errors, one module per area
+    i18n/                              # ar.ts, useT, LocaleProvider
+    providers/  theme/  layouts/  routes/
     components/
-      base/ · common/            # Aurora primitives kept (IconifyIcon, ReactEchart, Logo…)
-      motion/                    # FadeInStagger, CountUp, useReducedMotion
-      states/                    # LoadingState, ErrorState, EmptyState, SimulationBanner
-      skylens/                   # KpiCard, ScoreRing, StatusChip, JobProgress, EvidenceList, …
-      sections/
-        dashboard/ · campaigns/ · leads/ · brain/ · learning/ · budget/ · users/ · account/
+      base/ common/ styled/ loading/   # Aurora
+      motion/                          # FadeInStagger, CountUp, useReducedMotion
+      states/                          # Loading / Error / Empty, SimulationBanner
+      product/                         # KpiCard, AccuracyBar, StatusChip, ScoreRing, JobProgress,
+                                       # WalletStatus, DeliveryCell, DiscoveryPlanBadge, QuestionCard…
+      sections/                        # dashboard, setup, target-groups, campaigns, leads,
+                                       # brain, learning, billing, admin, platform, account
     pages/
-      auth/Login.tsx
-      dashboard/Dashboard.tsx
-      campaigns/CampaignList.tsx · CampaignDetail.tsx · CampaignCreate.tsx
-      leads/LeadList.tsx · LeadDetail.tsx
-      brain/CompanyBrain.tsx
-      learning/Learning.tsx
-      budget/Budget.tsx
-      admin/Users.tsx · Connectors.tsx · Services.tsx
-      account/Account.tsx
-      errors/Page404.tsx
-    test/                        # setup, MSW handlers, render-in-both-languages helper
-planning/ai-sales-dashboard/     # this plan, ui_ux_design.md, system_flow.md, sitemap.md
+      auth/ setup/ dashboard/ target-groups/ campaigns/ leads/
+      brain/ learning/ billing/ admin/ platform/ account/ errors/
+    test/                              # setup, MSW handlers, both-languages render helper
+server/src/modules/
+  setup/ target-groups/ campaign-groups/ billing/ platform/   # new, same layout as existing modules
+  generation/model-router.ts                                  # new
+planning/ai-sales-dashboard/           # this plan and its detail documents
 ```
 
 ## Phased Delivery
 
-Each phase ends with typecheck, lint and tests clean, and the screens checked in **both
-languages** against the local stack. One screen is finished — loading, error, empty,
-success, EN and AR — before the next starts.
+Every phase ends with typecheck, lint and tests clean and its screens checked **in English and
+Arabic against the local stack**. One screen is finished — loading, error, empty, success, both
+languages — before the next begins.
 
-1. **Foundation** — copy Aurora into `web/`; strip demo pages, data and assets; port SkyLens
-   tokens and fonts; RTL Emotion cache and `LocaleProvider`; TypeScript API layer with token
-   rotation; `SessionProvider`; sign-in page; permission-filtered sidebar; app bar with
-   language, theme and sign-out; `SimulationBanner`; Vitest + MSW setup; build into root
-   `dist/` and confirm Express serves it.
-2. **Dashboard** *(thin vertical slice — read-only `GET /dashboard`, `/dashboard/accuracy`,
-   `/follow-ups`)* — animated KPI row, accuracy ring vs 75 %, qualification and verification
-   charts, sales-outcome breakdown (with no-answer shown separately, BR-08), quality rates,
-   learning ladder, AI-usage card for admins only, filters (date range, campaign, include
-   simulated). Plus `GET /dashboard/trends` and its line chart if approved.
-3. **Leads** — Data Grid list with the API's full filter set (score, qualification,
-   verification, industry, location, contact, decision maker, sales state, previously
-   contacted, search, sort); lead detail with score breakdown and "why this lead", evidence,
-   contacts, history, previous contact (AC-08); Sales Copilot with its disclaimer; outcome
-   recording and the adaptive feedback sheet; print view.
-4. **Campaigns** — list with status filters; create flow (service, target, quality mode,
-   lead count, goal, sources); estimate with the approximate/learned basis shown (AC-03);
-   Generate with idempotency key; live job progress (stage stepper, X/Y ready, ETA) by
-   polling; stop / retry remaining; source runs.
-5. **Company Brain & Services** — brain sections (profile, ICP, fit rules, sales knowledge),
-   AI structuring with user input and derived output kept visibly separate (FR-CB-05);
-   services CRUD (admin).
-6. **Learning, Budget, Admin** — signal/pattern ladder, insights with admin accept / ignore /
-   revert; budget summary (sales) vs full usage and limits (admin), budget-to-leads
-   calculator; users, connectors; account page (profile, language, change password).
-7. **Harden & switch over** — accessibility pass, security review of the auth path, bundle
-   size and route-level code splitting, full EN/AR walk-through against the local stack,
-   `docs/` for local setup; delete the old `src/` preview and its Tailwind dependencies.
+| # | Phase | Delivers |
+|---|---|---|
+| 0 | **Test environment** | Postgres, migrations, bootstrapped pilot account, spend cap, `dev-stack` script; **re-run the 500-lead test on qwen3.8-max** with the current driver ([test_environment.md](test_environment.md)) |
+| 1 | **Foundation** | Aurora adapted: branding file, RTL, locale, session, API layer, sign-in, permission sidebar, app bar, removed demo parts, test setup, build served by Express; neutral naming in the backend |
+| 2 | **Dashboard** | KPIs, accuracy ring, charts, outcomes, quality, learning ladder, follow-ups, AI usage (admin), filters, `GET /dashboard/trends` |
+| 3 | **Smart Setup** | Model check, backend sessions and question engine, base form, question flow, live profile panel, brief and review, apply |
+| 4 | **Target Groups & Accuracy** | Groups and versions, accuracy events and bar, history, suggestions, duplicate / split / archive |
+| 5 | **Campaign Manager & Model Routing** | Campaign groups, lifecycle, budget caps, performance report, manager grid, side editor, create flow, run all, live run view; per-model connectors, router, plan checklist, pins |
+| 6 | **Leads workspace** | Lead grid and filters, detail, evidence, copilot, outcomes, feedback, print — feeding group accuracy and routing |
+| 7 | **Billing & Platform Account (test mode)** | Price book, account wallets, ledger, holds and settlement in the job runner, billing screens; main wallet, allocations, provider accounts, platform limits and fair queue, reconciliation, platform screens |
+| 8 | **Learning, brain, admin, account** | Insights and decisions, brain editing and brief, services, users, connectors, account settings |
+| 9 | **Harden & switch over** | Accessibility, security review (auth, billing, platform role, shared key), bundle splitting, the twelve-scenario walk-through, docs; remove old preview |
+| 10 | **Real payments** *(after testing)* | Provider checkout, webhooks, top-ups, invoices — its own plan once decision 10 is made |
 
 ## Out of Scope
 
-- Any backend change other than the optional read-only `GET /dashboard/trends` endpoint.
-- New product features, rules or KPIs not already in the API and BRD.
-- Public sign-up, notifications, global search, chat, or real-time sockets (progress uses polling).
-- Aurora Pro components or pages; the settings panel, colour presets and font picker.
-- Mobile apps; offline mode.
+- Customers bringing their own AI key, or choosing a model directly.
+- Automatic or scheduled generation (unless decision 4 changes BR-12).
+- A real payment provider, tax invoices and payouts — Phase 10, planned separately.
+- The final product name and brand — the app is built to take them later in one change.
+- B2C targeting (BRD 4: the MVP is B2B).
+- Public sign-up, notifications, global search, real-time sockets (progress uses polling).
+- Aurora Pro components; Meta Ads features with no equivalent here (creatives, placements, pixels, bidding).
+- Mobile apps and offline mode.
 - Deployment and production infrastructure — this plan ends at a locally verified build.
-- Fixing the discovery issues still open in `scripts/TEST-FINDINGS.md` (region column,
-  government-site filter) — tracked separately; the UI will display whatever the API returns.
+- The open discovery issues in `scripts/TEST-FINDINGS.md` (region column, government filter),
+  tracked separately.
